@@ -57,6 +57,20 @@ POD_STRUCTS = {'GUID', 'IID', 'CLSID', '_GUID', 'RECT', 'POINT', 'tagRECT', 'tag
                'SpecialClass'}  # special.h: 19 one-bit fields in one unsigned (lane P44: Special, also named DAT_00A8E960)
 POD_SIZES = {'TheaterDataType': 0x70, 'VoxelRenderOrientation': 36, 'ZGradStruct': 24, 'MouseStruct': 28, 'DoStruct': 4,
              'TurnTrackType': 12, 'TrackType': 12, 'Rect': 16, 'SpecialClass': 4}
+# Record arrays whose fields are 4 bytes in the original and are not all the same width natively: (fields, pointer
+# mask). The loader (port/src/original_image.cpp, shape 3) walks the original's 4-byte fields and widens each masked
+# one to a native pointer, so the records keep the game's layout while the pointers stay usable on LP64.
+# movieunlock.h's MovieUnlockableInfo is { char const *Filename; char const *Description; int DiskRequired; }: three
+# fields, the first two pointers. Loaded rather than left zero: this tree declares the three tables and defines none,
+# so they came out as zero-filled BSS and Options' Movies list was always empty -- Fill_Movie_List tests
+# Common[0].Filename, found null, and added nothing (core-log entry 47).
+RECORD_ARRAYS = {'MovieUnlockableInfo': (3, 0b011)}
+# Their extents come from the original's own layout, not from the gap to the next known name (Soviet's next name is
+# 1820 bytes away): Common is one 12-byte record plus 4 bytes of padding before Allied, and Allied and Soviet are a
+# record count plus a terminator, each 12 bytes.
+RECORD_EXTENTS = {'MovieUnlockableInfo::Common': 16,      # 1 record (A00_F00E), then padding to Allied
+                  'MovieUnlockableInfo::Allied': 112,     # 8 films + the null terminator, 9 * 12 = 108, padded
+                  'MovieUnlockableInfo::Soviet': 112}
 ADDRESS = re.compile(r'_([0-9A-Fa-f]{8})$')
 
 
@@ -289,6 +303,18 @@ def main():
             elif stars == 0 and base in enums:
                 extent = 4 * count if count else gap
                 shape, storage = 0, extent
+            elif stars == 0 and base in RECORD_ARRAYS:
+                # Fields of differing width and pointers among them: shape 3, the loader widening the masked fields.
+                fields, mask = RECORD_ARRAYS[base]
+                extent = RECORD_EXTENTS.get(name, gap)
+                shape = 3 | (fields << 4) | (mask << 8)
+                # Room for the loader's native records: pointers are 8 bytes here against 4 in the original.
+                record = 0
+                for f in range(fields):
+                    record = (record + 7) & ~7 if mask & (1 << f) else record
+                    record += 8 if mask & (1 << f) else 4
+                record = (record + 7) & ~7
+                storage = record * (extent // (4 * fields))
             elif stars == 0 and base in POD_STRUCTS:
                 extent = 16 * count if base in ('GUID', 'IID', 'CLSID', '_GUID') and count else (gap if not count else extent)
                 if base in POD_SIZES and count:

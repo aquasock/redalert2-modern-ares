@@ -1889,6 +1889,38 @@
    "old": "\tAllowHiResModes = INI_RA2MD.Get_Bool(\"Video\", \"AllowHiResModes\", AllowHiResModes);\n",
    "new": "\tAllowHiResModes = INI_RA2MD.Get_Bool(\"Video\", \"AllowHiResModes\", AllowHiResModes);\n\tAllowHiResModes = true;   /* NATIVE (lane P100): every mode the port lists, for the session */\n",
    "why": "Native addition (lane P100, codex1's real-PC check of 0.1.1, 2026-12-03; not original behaviour): the Options dialog's Set Game Resolution lists modes wider than 1024 or taller than 768 only with RA2MD.INI's [Video] AllowHiResModes (the Options dialog's mode list in mainopt.cpp, as the original). On Windows (and the Mac with widescreen off) the port's driver offers 12 modes (lane P99: the usual 16:9 and 16:10 ones) but only 640x480, 800x600 and 1024x768 reached the list unless the player's INI set the key. Set for the session after the settings are read, on every platform; Save_Settings never writes the key, so the player's INI is untouched."
+  },
+  {
+   "file": "src/ownrdraw.cpp",
+   "old": "\t\t\tRECT update_rect;\n\t\t\tif (GetUpdateRect(window, &update_rect, FALSE)) {\n\t\t\t\tint count = SendMessage(window, LB_GETCOUNT, 0, 0);\n\t\t\t\tint index = 0;",
+   "new": "\t\t\tRECT update_rect;\n\t\t\t/* NATIVE (lane P103): the port keeps no update regions (its GetUpdateRect answers none), and every\n\t\t\t   WM_PAINT it sends repaints the whole window: with no region the client area is the region. */\n\t\t\tif (GetUpdateRect(window, &update_rect, FALSE) || GetClientRect(window, &update_rect)) {\n\t\t\t\tint count = SendMessage(window, LB_GETCOUNT, 0, 0);\n\t\t\t\tint index = 0;",
+   "why": "Lane P103 (the owner's report, 2026-12-09: Options' Movies list in Yuri's Revenge was empty, while Red Alert 2's shows 'Intro Movie'): OwnerDraw::ListBoxHandler (0x00618D40) draws its rows only inside if (GetUpdateRect(window, &update_rect, FALSE)), which begins its WM_PAINT. The port keeps no update regions and repaints a window whole on every WM_PAINT it sends, so GetUpdateRect (port/src/user32.cpp) answers 0 and the row loop never ran: Fill_Movie_List added its rows (OD_ADDSTRINGW 0x4CD, LB_SETITEMDATA 0x19A, count 3 from the installation's own MovieUnlockableInfo tables) and the paint drew the bevel and the dimmed backing over nothing. Every YR owner-draw list box is affected, not only the movie list. The same port behaviour row exists for RA2's List_Proc (ra2/fixups.json, lane P12); with no region reported the client rectangle is taken as the region. Port behaviour, not the original's own text: Windows always hands a WM_PAINT a non-empty update region for a control the game invalidated."
+  },  {
+   "file": "*",
+   "regex": true,
+   "old": "\\bint (__fastcall FUN_0060D380\\(int resource)",
+   "new": "intptr_t \\1",
+   "why": "Lane P104 (found with the movie-list paint fix, lane P103, while making Options > Movies playable in Yuri's Revenge): pointer width. FUN_0060D380 (0x0060D380) is the dialog runner that hands a dialog a result slot (SetWindowLong(dialog, 8, &result)) and returns what the dialog stored. The movie list's slot carries a MovieUnlockableInfo * (Movie_List_Dialog_Proc 0x0052D870, Fill_Movie_List), which is 32 bits in gamemd.exe and 64 here. Returned as int, the pointer was truncated to its low half and sign-extended back into a pointer by the caller (Select_Game's case 14: movslq %eax,%r14, then mov 0x10(%r14)), so Play Movie on a movie-list row read a garbage address and the process died with SIGSEGV. Every other caller stores a small int and is unchanged. The same width row exists for RA2's Dialog_Box (ra2/fixups.json, lane P8)."
+  },  {
+   "file": "src/ownrdraw.cpp",
+   "old": "\tint result;\n\tHWND dialog = UI::BeginDialog(resource, proc, 0);",
+   "new": "\tintptr_t result; // native: pointer width, the movie list's entry\n\tHWND dialog = UI::BeginDialog(resource, proc, 0);",
+   "why": "Lane P104, as the row above: the slot itself, which the movie list stores a pointer into."
+  },  {
+   "file": "src/init.cpp",
+   "old": "\tint * result = (int *)GetWindowLongA(window, 8);\n\tswitch (message) {\n\t\tcase 0x497:",
+   "new": "\tintptr_t * result = (intptr_t *)GetWindowLongA(window, 8); // native: pointer width\n\tswitch (message) {\n\t\tcase 0x497:",
+   "why": "Lane P104, as above: Movie_List_Dialog_Proc (0x0052D870) reads the slot at pointer width. The two other procs in this unit that read a slot as int * (FUN_0052D790's and the camera's) store small ints and keep int."
+  },  {
+   "file": "src/init.cpp",
+   "old": "\t\t\tint data = SendMessage(list, LB_GETITEMDATA, sel, 0);",
+   "new": "\t\t\tintptr_t data = SendMessage(list, LB_GETITEMDATA, sel, 0); // native: pointer width",
+   "why": "Lane P104, as above: the list's item data is the MovieUnlockableInfo * that Fill_Movie_List stored (LB_SETITEMDATA 0x19A), so the row the player picked reaches the dialog's caller whole."
+  },  {
+   "file": "src/radar.cpp",
+   "old": "\tDAT_00B04A20.X = RadOffX;\n\tDAT_00B04A20.Y = RadIHeight;\n\tDAT_00B04A20.Width = RadPWidth;\n\tDAT_00B04A30 = 223;",
+   "new": "\t/* NATIVE (the minimap that took no click, 2026-12-09): the original's four stores land on\n\t   RadarClass::RadarButton itself. RTacticalClass is at 0x00B04A10, its X at +0x0C (written by\n\t   Init_For_House), and Y, Width, Height at +0x10, +0x14, +0x18 with Flags at +0x20; the stores\n\t   here are 0x00B04A20, 0x00B04A24, 0x00B04A28 (Y = RadOffX, Width = RadIHeight, Height =\n\t   RadPWidth) and 0x00B04A30 (Flags = 0xDF). The decompiler read that memory as two unrelated\n\t   globals, a Rect and an int, so this tree assigned a Rect nothing reads and left the gadget\n\t   no size at all. Extract_Gadget_At (gadget.cpp) builds a Rect from X, Y, Width and Height and\n\t   tests Is_Point_Within, and a zero-area rectangle holds no point, so no press, release or\n\t   hover on the radar ever reached RTacticalClass::Action: the minimap was inert (no click to\n\t   recentre the view, no right-click order). The values are the original's own; the flags are\n\t   LEFTPRESS|LEFTHELD|LEFTRELEASE|LEFTUP|RIGHTPRESS|RIGHTRELEASE|RIGHTUP, as Red Alert 2's\n\t   RadarClass::One_Time sets them. X is left to Reposition_Sidebar, which sets it already with\n\t   the widescreen sidebar's offset (see Yr_Sidebar_X); setting it here as well would drop that\n\t   offset. */\n\tRadarButton.Y = RadOffX;\n\tRadarButton.Width = RadIHeight;\n\tRadarButton.Height = RadPWidth;\n\tRadarButton.Set_Flags(0xDF);",
+   "why": "The YR minimap takes no click: the radar's click gadget is added to the button list with a zero-width, zero-height rectangle, so Extract_Gadget_At never selects it and RTacticalClass::Action never runs -- verified in the owner's gamemd.exe 1.001, where the same stores write RadarButton's Y, Width, Height and Flags directly and the decompiler split them into a phantom Rect (DAT_00B04A20) and int (DAT_00B04A30) that nothing reads. Restores the original's gadget geometry and flags. Red Alert 2's rebuild tree sets the same fields by name (src/radar.cpp One_Time), which is why its minimap works."
   }
  ]
 }
