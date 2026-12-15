@@ -1889,6 +1889,96 @@
    "old": "\tAllowHiResModes = INI_RA2MD.Get_Bool(\"Video\", \"AllowHiResModes\", AllowHiResModes);\n",
    "new": "\tAllowHiResModes = INI_RA2MD.Get_Bool(\"Video\", \"AllowHiResModes\", AllowHiResModes);\n\tAllowHiResModes = true;   /* NATIVE (lane P100): every mode the port lists, for the session */\n",
    "why": "Native addition (lane P100, codex1's real-PC check of 0.1.1, 2026-12-03; not original behaviour): the Options dialog's Set Game Resolution lists modes wider than 1024 or taller than 768 only with RA2MD.INI's [Video] AllowHiResModes (the Options dialog's mode list in mainopt.cpp, as the original). On Windows (and the Mac with widescreen off) the port's driver offers 12 modes (lane P99: the usual 16:9 and 16:10 ones) but only 640x480, 800x600 and 1024x768 reached the list unless the player's INI set the key. Set for the session after the settings are read, on every platform; Save_Settings never writes the key, so the player's INI is untouched."
+  },
+  {
+   "file": "src/lcwstraw.cpp",
+   "old": "\t\t\t\t\tcopy_ptr = dest_ptr + 4 - ((unsigned) dest_ptr & 0x3);\n\t\t\t\t\tcount -= (copy_ptr - dest_ptr);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n\n\t\t\t\t\tword_dest_ptr = (unsigned*) dest_ptr;\n\n\t\t\t\t\tdest_ptr += (count & 0xfffffffc);\n\n\t\t\t\t\twhile (word_dest_ptr < (unsigned*) dest_ptr) {\n\t\t\t\t\t\t*word_dest_ptr\t\t= word_data;\n\t\t\t\t\t\t*(word_dest_ptr + 1) = word_data;\n\t\t\t\t\t\tword_dest_ptr += 2;\n\t\t\t\t\t}\n\n\t\t\t\t\tcopy_ptr = dest_ptr + (count & 0x3);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n",
+   "new": "\t\t\t\t\t(void)word_dest_ptr; (void)word_data;\n\t\t\t\t\twhile (count--) *dest_ptr++ = data;\n",
+   "why": "LCW_Uncompress's fill (0xFE): the C version aligns the destination to four bytes first and takes the alignment bytes off the count unsigned, so a fill shorter than the alignment (Mental Omega's maps have them in their OverlayPack) wraps the count and writes past the buffer (the game's own is x86 assembly, rep stosb). A plain byte fill."
+  },
+  {
+   "file": "src/lcw.cpp",
+   "old": "\t\t\t\t\tcopy_ptr = dest_ptr + 4 - ((unsigned) dest_ptr & 0x3);\n\t\t\t\t\tcount -= (copy_ptr - dest_ptr);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n\n\t\t\t\t\tword_dest_ptr = (unsigned*) dest_ptr;\n\n\t\t\t\t\tdest_ptr += (count & 0xfffffffc);\n\n\t\t\t\t\twhile (word_dest_ptr < (unsigned*) dest_ptr) {\n\t\t\t\t\t\t*word_dest_ptr\t\t= word_data;\n\t\t\t\t\t\t*(word_dest_ptr + 1) = word_data;\n\t\t\t\t\t\tword_dest_ptr += 2;\n\t\t\t\t\t}\n\n\t\t\t\t\tcopy_ptr = dest_ptr + (count & 0x3);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n",
+   "new": "\t\t\t\t\t(void)word_dest_ptr; (void)word_data;\n\t\t\t\t\twhile (count--) *dest_ptr++ = data;\n",
+   "why": "LCW_Uncomp, the same fill as LCW_Uncompress's (src/lcwstraw.cpp row): a fill shorter than the destination's alignment to four bytes wrapped the count and wrote past the buffer (Mental Omega's map OverlayPack). A plain byte fill."
+  },
+  {
+   "file": "src/buff.cpp",
+   "old": "\tif (buffer == NULL && size > 0) {\n\t\tBufferPtr = new char[size];\n\t\tIsAllocated = true;\n\t}\n}\n\n// FUNCTION: GAMEMD 0x0043AD40\n",
+   "new": "\tif (buffer == NULL && size > 0) {\n\t\tBufferPtr = new char[size]();\n\t\tIsAllocated = true;\n\t}\n}\n\n// FUNCTION: GAMEMD 0x0043AD40\n",
+   "why": "Buffer(void *, int), BSurface's pixels: zeroed as Windows gives an allocation this large (fresh VirtualAlloc pages; a 632x568 16-bit surface is 700 KB). macOS reuses freed large blocks, so a dialog's new surface held the last screen's pixels, and a background shape's transparent colour showed them: Mental Omega's skirmish setup picture (MnScrnLCoopGameSetup.shp, dark, much of it colour 0) over the menu's map and movie specks."
+  },
+  {
+   "file": "src/trigtype.cpp",
+   "old": "\t\t\tHouse = HouseTypes[HouseTypeClass::From_Name(token)];\n",
+   "new": "\t\t\tint house_index = HouseTypeClass::From_Name(token);\n\t\t\tif (house_index < 0) fprintf(stderr, \"TriggerType '%s' refers to a house named '%s', which does not exist; read as <none>\\n\", Name(), token);\n\t\t\tHouse = HouseTypes[house_index < 0 ? HOUSE_FIRST : house_index];\n",
+   "why": "A trigger owned by a country the rules do not have (a YR map's YuriCountry under Mental Omega, which renames the countries): From_Name gives -1 and HouseTypes[-1] is read from before the list. Ares logs it (Bugfixes.Safeguards.cpp, 0x7272B5) and leaves no house, which TriggerClass::Spring then reads through (a crash on Windows too; its message asks for <none>); here it is read as <none> is (the first house), so nothing after it meets a null. Found on an iPad: a map pack's maps under Mental Omega crashed the skirmish start, then its first frame."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\t\tHouseClass * house = HouseClass::FindByCountryIndex(tt->Class->FirstTrigger->House->House);\n",
+   "new": "\t\t\tTriggerTypeClass * first = tt->Class->FirstTrigger;\n\t\t\tHouseClass * house = first != NULL && first->House != NULL ? HouseClass::FindByCountryIndex(first->House->House) : NULL;\n",
+   "why": "A house tag whose trigger has no house (src/trigtype.cpp: an unknown country is none) or no trigger is not given to a house, as Ares has it, instead of reading through null."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\t\tHouseClass * owner = HouseClass::FindByCountryIndex(tp->FirstTrigger->House->HeapID);\n\t\t\towner->Blockage++;\n",
+   "new": "\t\t\tHouseClass * owner = tp->FirstTrigger != NULL && tp->FirstTrigger->House != NULL ? HouseClass::FindByCountryIndex(tp->FirstTrigger->House->HeapID) : NULL;\n\t\t\tif (owner != NULL) owner->Blockage++;\n",
+   "why": "The win-blocking tags' owner, likewise: no trigger, no house, or no such house in the game blocks nobody (src/tag.cpp's release already checks the house)."
+  },
+  {
+   "file": "src/house.cpp",
+   "old": "\t\t\tint units = UQuantity.Value(Rule->BaseUnit[1]->HeapID) + UQuantity.Value(Rule->BaseUnit[0]->HeapID) +\n\t\t\t            UQuantity.Value(Rule->BaseUnit[2]->HeapID);\n",
+   "new": "\t\t\tint units = 0;\n\t\t\tint base_unit = 0;\n\t\t\twhile (base_unit < Rule->BaseUnit.Count()) {\n\t\t\t\tif (Rule->BaseUnit[base_unit] != NULL) units += UQuantity.Value(Rule->BaseUnit[base_unit]->HeapID);\n\t\t\t\tbase_unit++;\n\t\t\t}\n",
+   "why": "The short game's defeat check counted the first three [General] BaseUnit= MCVs only (the stock sides'); a fourth side's (Mental Omega's Foehn, FMCV) player owned none of them and no building on the first frame, and lost at once. Every BaseUnit counts, as Ares has it (Ext/House/Hooks.cpp, 0x4F8EBD); the stock list is three, so the stock games are unchanged. Found on an iPad: a Mental Omega skirmish ended in defeat as it began."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)\n{\n",
+   "new": "bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)\n{\n\tfprintf(stderr, \"scenario: starting %s\\n\", name != NULL && *name ? name : \"(the campaign's next)\");\n",
+   "why": "The log names the map each game starts with (a map pack's maps under a mod: which one a report on a device was about)."
+  },
+  {
+   "file": "hdr/typelist.h",
+   "old": "template<typename T>\ninline T const TypeList<T>::Pick(int index) const\n{\n\treturn(*this)[(unsigned)index % (unsigned)Count()];\n}\n",
+   "new": "// An empty list's pick (a weapon without Report=, a unit without DieSound=): none, not an index modulo 0 (on\n// ARM a division by 0 gives 0 and no trap, so an element far past the list was read).\ntemplate<typename T> struct TypeListNone { static T value() { return T(); } };\ntemplate<typename T> struct TypeListNone<T *> { static T * value() { return 0; } };\ntemplate<> struct TypeListNone<int> { static int value() { return -1; } };     // a sound list: VOC_NONE\n\ntemplate<typename T>\ninline T const TypeList<T>::Pick(int index) const\n{\n\tif (Count() <= 0) return TypeListNone<T>::value();\n\treturn(*this)[(unsigned)index % (unsigned)Count()];\n}\n",
+   "why": "Pick on an empty list (15 callers: weapon Report= sounds, voices, DieSound=, Explosion=, DestroyAnim=, DeadBodies=, WeatherConClouds=) took an index modulo 0, which on ARM is 0 with no trap and read past the list: Mental Omega's Mercury cannon (no Report=) crashed. Empty now gives none: -1 for a sound list (VocClass ignores it), NULL for a type (AnimClass skips a NULL type). Replaces the two call-site guards in src/building.cpp and src/droppod.cpp."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\t\tDebugString(\"Multiplayer start waypoint found at cell %d,%d\\n\", Scen->Get_Waypoint_Cell(waycount).X, Scen->Get_Waypoint_Cell(waycount).Y);",
+   "new": "\t\t\tfprintf(stderr, \"scenario: start waypoint %d at cell %d,%d\\n\", waycount, Scen->Get_Waypoint_Cell(waycount).X, Scen->Get_Waypoint_Cell(waycount).Y);",
+   "why": "The multiplayer start points to the log (the release build's DebugString is empty): which the map gave, how many were short, which were made up."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\tDebugString(\"Multiplayer start waypoint deficiency - looking for more start positions\\n\");",
+   "new": "\t\tfprintf(stderr, \"scenario: %d start waypoint(s) short: random start cells\\n\", deficiency);",
+   "why": "The multiplayer start points to the log (the release build's DebugString is empty): which the map gave, how many were short, which were made up."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\t\t\tDebugString(\"Random multiplayer start waypoint added at cell %d,%d\\n\", trycell.X, trycell.Y);",
+   "new": "\t\t\t\tfprintf(stderr, \"scenario: random start cell %d,%d\\n\", trycell.X, trycell.Y);",
+   "why": "The multiplayer start points to the log (the release build's DebugString is empty): which the map gave, how many were short, which were made up."
+  },
+  {
+   "file": "src/sidebar.cpp",
+   "old": "\tif (BuildableCount <= MAX_BUILDABLES) {\n",
+   "new": "\tif (BuildableCount >= MAX_BUILDABLES) {\n\t\tstatic bool told = false;\n\t\tif (!told) { told = true; fprintf(stderr, \"sidebar: strip %d is full (%d items): the rest are left off\\n\", ID, BuildableCount); }\n\t}\n\tif (BuildableCount < MAX_BUILDABLES) {\n",
+   "why": "StripClass::Add took a 76th item into its 75 (<= for <): the last strip's write ran past its array into the sidebar's own fields, IsSidebarActive among them, and the next item switched the sidebar on again, adding buttons already listed: the button list looped and the game hung (Mental Omega, whose tabs can fill, at about frame 3500 of an AI game). A full strip now leaves the item off, as the game meant."
+  },
+  {
+   "file": "src/super.cpp",
+   "old": "\tDAT_00B0C038[8] = Cell(1, 1);\n}\n",
+   "new": "\tDAT_00B0C038[8] = Cell(1, 1);\n}\n// The C runtime ran this at start-up (one of the game's _$E initialisers): the table was left all (0,0), and the\n// Iron Curtain, Chronosphere and Genetic Mutator took only the centre cell, nine times.\nstatic struct Init_006CAE00_At_Start { Init_006CAE00_At_Start() { Init_006CAE00(); } } init_006CAE00_at_start;\n",
+   "why": "The nine-cell offset table the Iron Curtain, Chronosphere and Genetic Mutator walk is filled by one of the game's start-up initialisers (GAMEMD 0x006CAE00), which nothing ran: each of those superweapons acted on the target cell nine times and not on the eight around it. Seen as a Mental Omega Iron Curtain protecting a terror drone nine times and the tank beside it not at all."
+  },
+  {
+   "file": "src/astar.cpp",
+   "old": "\t\t\tif (abs_diff > FACING_E && abs_diff < FACING_W && face != FACING_COUNT) {\n\t\t\t\tCellClass * & neighbor = from_pptr[_offsets[face]];\n",
+   "new": "\t\t\tif (abs_diff > FACING_E && abs_diff < FACING_W && face != FACING_COUNT && from_pptr[_offsets[face]] != NULL) {   /* native: no cell past the map's edge */\n\t\t\t\tCellClass * & neighbor = from_pptr[_offsets[face]];\n",
+   "why": "A train (IsTrain=yes) next to the map's edge: Find_Path_Regular marks the cells behind it as visited and read each neighbour of the start cell through Map.Array without a check; past the edge the slot is null and the read faulted (address 0x32, CellID). Mental Omega's trains hit it in an autopilot skirmish (map 3, frame 4695). A missing neighbour is skipped: there is nothing there to mark."
   }
  ]
 }
