@@ -44,6 +44,19 @@
   <key>LSSupportsOpeningDocumentsInPlace</key><true/>
   <key>UIApplicationSupportsIndirectInputEvents</key><true/>
   <key>NSHumanReadableCopyright</key><string>Unofficial native port, not affiliated with or endorsed by Electronic Arts. Command &amp; Conquer and Red Alert are trademarks of Electronic Arts Inc. No game data is included. GNU GPL v3 or later.</string>
+  <!-- RAR archives (mod import: the Mods screen's picker offers them; platform/sdl/mod_import.cpp unpacks them
+       with libarchive): RARLAB's type, declared here so the Files app's .rar files match it. -->
+  <key>UTImportedTypeDeclarations</key><array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.rarlab.rar-archive</string>
+      <key>UTTypeDescription</key><string>RAR archive</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>rar</string></array>
+        <key>public.mime-type</key><array><string>application/vnd.rar</string><string>application/x-rar-compressed</string></array>
+      </dict>
+    </dict>
+  </array>
   <key>NSLocalNetworkUsageDescription</key><string>Network (LAN) games find and talk to other players' games on your local network.</string>
 </dict>
 </plist>

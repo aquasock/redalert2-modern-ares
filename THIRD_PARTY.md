@@ -86,6 +86,15 @@ glue files carry text written from the decompilation's Red Alert 2 native tree (
 `member_aliases.tsv` are names and addresses of gamemd.exe, no bytes; the port reads the user's own `gamemd.exe` at
 run time as it reads `game.exe`.
 
+## Vendored archive library: `vendor/libarchive`
+
+- `vendor/libarchive`: **libarchive** 3.8.11 (libarchive/libarchive), the library's C sources (`libarchive/*.c`,
+  `*.h`) and `COPYING` from the release `libarchive-3.8.11.tar.xz` (SHA-256 in `PIN`), unchanged; no tests,
+  tools or docs. BSD-2-Clause (a few files also UC Regents 3-clause, public domain, or CC0/OpenSSL/Apache-2.0, as
+  `COPYING` lists): GPL-compatible. Built on the Mac and iOS into the app's host code (CMakeLists.txt) with the
+  port's `platform/sdl/libarchive/config.h` (zlib only); mod import reads `.rar` (RAR4 and RAR5) with it
+  (`platform/sdl/mod_import.cpp`). The release signature was not checked (its key was not at hand).
+
 ## Linked libraries
 
 | Library | Version | Licence | Use |

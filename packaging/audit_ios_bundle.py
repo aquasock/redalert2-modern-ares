@@ -27,7 +27,7 @@ import struct
 import subprocess
 import sys
 
-REQUIRED = {"Info.plist", "licenses/SDL3-LICENSE.txt",
+REQUIRED = {"Info.plist", "licenses/SDL3-LICENSE.txt", "licenses/libarchive-COPYING.txt",
             "AppIcon60x60@2x.png", "AppIcon60x60@3x.png", "AppIcon76x76@2x~ipad.png", "AppIcon83.5x83.5@2x~ipad.png"}
 OPTIONAL = {"PkgInfo", "_CodeSignature/CodeResources", "embedded.mobileprovision"}
 # The release's licence and source notices (packaging/notices.sh, added by packaging/make_release.sh; lane P98).
