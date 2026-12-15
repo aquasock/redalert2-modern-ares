@@ -47,7 +47,14 @@ elseif(WIN32)
 else()
   set(RB_IOS OFF)
   set(RB_SDL3 SDL3::SDL3)
-  set(rb_closure_sys --sdk= --frameworks Foundation AppKit --system-libs)
+  if(TARGET SDL3-shared)
+    # SDL built from RA2_SDL_SOURCE (build.sh mac / mac-one, lane P98): the closure takes SDL's exports from that dylib,
+    # the one the app links and bundles, not from Homebrew's (issue #12: without Homebrew's sdl3 every SDL call was a trap).
+    set(rb_closure_sys --sdk= --frameworks Foundation AppKit --system-libs "$<TARGET_FILE:SDL3-shared>")
+    set(rb_closure_deps SDL3-shared)
+  else()
+    set(rb_closure_sys --sdk= --frameworks Foundation AppKit --system-libs)
+  endif()
 endif()
 set(rb_env "${CMAKE_COMMAND}" -E env "RB_TARGET=$<IF:$<BOOL:${WIN32}>,windows,apple>")
 
@@ -124,7 +131,7 @@ add_custom_command(
           --host ${rb_host_objs} --out "${RB_GEN}/link_closure0.c" ${rb_closure_sys} --list-undefined "${RB_GEN}/undefined.txt"
   COMMAND ${rb_env} "${RB_PYTHON}" -B "${RB_DIR}/tools/ra2_data.py" --gen "${RB_GEN}" --undefined "${RB_GEN}/undefined.txt"
   COMMAND "${RB_PYTHON}" -B "${RB_DIR}/tools/ra2_original_data.py" --gen "${RB_GEN}"
-  DEPENDS rb_units_objs ra2_port ra2_host_objs $<TARGET_OBJECTS:rb_units_objs> "${rb_port_archive}" "${RB_DIR}/tools/ra2_data.py"
+  DEPENDS rb_units_objs ra2_port ra2_host_objs ${rb_closure_deps} $<TARGET_OBJECTS:rb_units_objs> "${rb_port_archive}" "${RB_DIR}/tools/ra2_data.py"
           "${RB_DIR}/tools/ra2_original_data.py" "${RB_ROOT}/tools/link_closure.py"
   WORKING_DIRECTORY "${RB_GEN}" COMMAND_EXPAND_LISTS VERBATIM)
 # The original's save format (lane P4): field maps from the units' i686 and arm64 record layouts.
@@ -156,7 +163,7 @@ add_custom_command(
   COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/tools/link_closure.py" --inputs "${RB_GEN}/link_inputs.txt"
           --host ${rb_host_objs} --out "${RB_GEN}/link_closure.c" ${rb_closure_sys}
           --aliases "${RB_GEN}/rb_aliases.tsv" --alias-list "${RB_GEN}/alias_list.txt"
-  DEPENDS rb_units_objs rb_data_objs rb_glue_objs ra2_port ra2_host_objs $<TARGET_OBJECTS:rb_units_objs> $<TARGET_OBJECTS:rb_data_objs>
+  DEPENDS rb_units_objs rb_data_objs rb_glue_objs ra2_port ra2_host_objs ${rb_closure_deps} $<TARGET_OBJECTS:rb_units_objs> $<TARGET_OBJECTS:rb_data_objs>
           $<TARGET_OBJECTS:rb_glue_objs> "${rb_port_archive}" "${RB_GEN}/rb_bss_aliases.tsv"
           "${RB_DIR}/tools/ra2_aliases.py" "${RB_DIR}/data/aliases.tsv" "${RB_ROOT}/tools/link_closure.py"
   WORKING_DIRECTORY "${RB_GEN}" COMMAND_EXPAND_LISTS VERBATIM)
@@ -286,7 +293,7 @@ enable_testing()
 add_test(NAME ra2-native-original-layouts COMMAND "${RB_PYTHON3}" -B "${RB_DIR}/tools/ra2_original_layouts.py" --gen "${RB_GEN}"
          --out "${CMAKE_CURRENT_BINARY_DIR}/rb_original_layouts_check.cpp" --check)
 set_tests_properties(ra2-native-original-layouts PROPERTIES LABELS ra2-quick TIMEOUT 600)
-foreach(rb_route skirmish soak exit audio save resave reload original combat combatsave production tankdamage)
+foreach(rb_route skirmish randmap soak exit audio save resave reload original combat combatsave production tankdamage)
   set(rb_test ra2-native-${rb_route})
   if(rb_route STREQUAL "exit")
     set(rb_test ra2-native-exit-route)

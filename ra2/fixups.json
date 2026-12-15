@@ -791,6 +791,12 @@
    "why": "Lane P12 (main's row at LoadOptionsClass's dialog loop, native/port/fixups.json row 437, codex4 R684; found by the parity audit): after TXT_ERROR_LOADING_GAME the original hides the load dialog again while its pending loop goes on, so after OK nothing of the dialog is left to click (Back hit no control). Natively the list is shown again, as in main's port. Not original behaviour. Lane P65 (the review of behaviour rows on exact code): LoadOptionsClass::Dialog is exact, so this changes the original's own behaviour; kept on purpose as the fix of the user's P12-loaderr (docs/regressions.md), not a portability row."
   },
   {
+   "file": "src/loaddlg.cpp",
+   "old": "\tbool loaded = Load_Game(file_name);",
+   "new": "\tvoid RB_Dialog_Screen_Load(bool before);   /* native: glue/zoom_native.inc (issue 15 part 1.3) */\n\tRB_Dialog_Screen_Load(true);\n\tbool loaded = Load_Game(file_name);\n\tRB_Dialog_Screen_Load(false);",
+   "why": "Issue 15 part 1.3 (a foldable iPhone's report: Red Alert 2's command bar gone after the in-game menu's Load, there after a main-menu load): LoadOptionsClass::Load_File 0x0053C690 runs Load_Game inside Special_Dialog's loop, where RB_Dialog_Screen (C16/P100) gave the screen the in-play dialogs' size; the load laid the game's interface out at that size (TabClass::Init_For_House's SlotTop and ButtonsLeft, Init_IO, the sidebar art) and kept it. The load runs at the screen's own size and the dialogs get theirs back after it (glue/zoom_native.inc RB_Dialog_Screen_Load); outside the in-play dialogs nothing changes. Not original code."
+  },
+  {
    "file": "src/savever.cpp",
    "append": "savever_native.inc",
    "why": "Lane P3: SaveVersionInfo's constructor (the unit defines it under SavegameInformation, saveload.h's declaration of the same class); Save_Game and the load dialog make one."
@@ -2235,6 +2241,18 @@
    "old": "\tAllowHiResModes = ConfigINI.Get_Bool(\"Video\", \"AllowHiResModes\", AllowHiResModes);\n",
    "new": "\tAllowHiResModes = ConfigINI.Get_Bool(\"Video\", \"AllowHiResModes\", AllowHiResModes);\n\tAllowHiResModes = true;   /* native (P100): every mode the port lists, for the session */\n",
    "why": "Native addition (lane P100, codex1's real-PC check of 0.1.1, 2026-12-03; not original behaviour): the Options dialog's Set Game Resolution lists modes wider than 1024 or taller than 768 only with [Video] AllowHiResModes (Main_Options_Dialog_Proc's mode list, as the original). On Windows (and the Mac with widescreen off) the port's driver offers 12 modes (lane P99: the usual 16:9 and 16:10 ones) but only 640x480, 800x600 and 1024x768 reached the list unless the player's INI set the key. Set for the session after the settings are read, on every platform; Save_Settings never writes the key, so the player's INI is untouched."
+  },
+  {
+   "file": "src/mapgen.cpp",
+   "old": "/*\n** RA2: the vegetation ranges are read through pointers that nothing ever sets, so RA2 reads\n** through a null pointer here (RA2 bug, kept).\n*/\nstatic int * _vegetation_min;\nstatic int * _vegetation_max;\n",
+   "new": "",
+   "why": "The rebuild models two fields of RandomMapGen as separate static pointers. Neither is initialized, so opening Create Random Map in Skirmish dereferences null."
+  },
+  {
+   "file": "src/mapgen.cpp",
+   "old": "\tint minimum = _vegetation_min[map_type];\n\tint maximum = _vegetation_max[map_type];",
+   "new": "\tTypeList<int> const & minimums = RandomMapGen.RMGVegetationMinimums;\n\tTypeList<int> const & maximums = RandomMapGen.RMGVegetationMaximums;\n\tint minimum = map_type < minimums.Count() ? minimums[map_type] : 60;\n\tint maximum = map_type < maximums.Count() ? maximums[map_type] : 100;",
+   "why": "In game.exe, Randomize_For_Map_Type reads 0xA6FFF0 and 0xA7000C. These are RandomMapGen (0xA6FD68) + 0x288 and + 0x2A4, the vector pointers of the lists Read_RMG_INI fills at +0x284 and +0x2A0. Use the stock RMG.INI values for missing entries and keep the original clamps and random draw."
   }
  ]
 }

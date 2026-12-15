@@ -302,6 +302,11 @@ def main():
         system = windows_system_exports(args.sysroot, args.system_libs)
     else:
         system = system_exports(args.sdk, args.frameworks, [l for l in args.system_libs if l])
+        # No SDL among the system libraries (none given and no Homebrew sdl3): every SDL call
+        # would become a trap and the game abort at its first one (issue #12). Stop here instead.
+        if '_SDL_Init' not in system:
+            sys.exit('link_closure.py: no SDL3 library found for the system exports (pass --system-libs '
+                     '<libSDL3>, or install Homebrew\'s sdl3)')
     missing, alias_list = missing_symbols(paths, args.aliases, system)
     taken = {a for _, a in alias_list}
     if args.alias_list:

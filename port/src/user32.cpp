@@ -954,6 +954,31 @@ LRESULT DispatchMessageA(const MSG *msg)
         // hit-tests no window then.
         if (!capture_hwnd && msg->message <= 0x0209 && at && win(at) && win(at)->is_dialog)
             SendMessageA(at, 0x0084, 0, (LPARAM)((((int)p.y) & 0xFFFF) << 16 | (((int)p.x) & 0xFFFF)));
+        // The wheel over a list moves its top row, a line a notch, through the list's own get/set top index
+        // messages: LB_GETTOPINDEX / LB_SETTOPINDEX for a list box, CB_GETTOPINDEX / CB_SETTOPINDEX for an
+        // open combo box's list (the game's ComboDropWin, which has the capture while it is open). The game
+        // predates the wheel: its list procedures (RA2 List_Proc and Combo_Drop_Proc, YR's twins in
+        // ownrdraw.cpp) ignore WM_MOUSEWHEEL and keep their own top row (ControlNode Position, which their
+        // set-top messages clamp and their paint and scroll bar follow), so the list box's own wheel case
+        // moved a top row nothing drew, and neither a dropdown longer than its list (Skirmish's country)
+        // nor Customize Battle's map list took a wheel or a touch swipe (user report).
+        if (msg->message == 0x020A && at && win(at)) {
+            bool drop = strcasecmp(win(at)->cls.c_str(), "ComboDropWin") == 0;
+            bool list = strcasecmp(win(at)->cls.c_str(), "ListBox") == 0;
+            if (drop || list) {
+                int d = (int16_t)((msg->wParam >> 16) & 0xFFFF);
+                int lines = (d < 0 ? -d : d) / 120;
+                if (lines < 1) lines = 1;
+                int top = (int)SendMessageA(at, drop ? 0x015B : 0x018E, 0, 0) + (d > 0 ? -lines : lines);
+                if (top < 0) top = 0;
+                if (list) {
+                    int count = (int)SendMessageA(at, 0x018B, 0, 0);     // LB_GETCOUNT
+                    if (top > count - 1) top = count > 0 ? count - 1 : 0;
+                }
+                SendMessageA(at, drop ? 0x015C : 0x0197, (WPARAM)top, 0);
+                return 0;
+            }
+        }
         if (at && at != main_hwnd) {
             // The main window still sees the motion (the game's mouse); the
             // control gets it in client coordinates.
@@ -1065,10 +1090,28 @@ short GetKeyState(int vk) { return (vk >= 0 && vk < 256 && key_state[vk]) ? (sho
 extern "C" __attribute__((weak)) void ra2_native_test_mouse_delay(int) {}
 static const bool cursor_jitter = getenv("RA2_NATIVE_TEST_CURSOR_JITTER") != nullptr;
 static std::atomic<int> cursor_jitter_reads{0};
+// RA2_NATIVE_TEST_CURSOR_EDGES=1 (test scaffolding, issue 16: a crash with the cursor on the screen's last
+// column or row): the cursor walks the screen's outermost pixels, a step of 7 a read, all four sides in turn.
+static const bool cursor_edges = getenv("RA2_NATIVE_TEST_CURSOR_EDGES") != nullptr;
+static std::atomic<int> cursor_edge_reads{0};
+static POINT cursor_on_edge(void)
+{
+    int w = screen_width > 1 ? screen_width : 2, h = screen_height > 1 ? screen_height : 2;
+    int k = cursor_edge_reads.fetch_add(1) * 7;
+    int perimeter = 2 * (w - 1) + 2 * (h - 1);
+    k %= perimeter;
+    if (k < w - 1) return POINT{k, h - 1};                      // bottom row, left to right
+    k -= w - 1;
+    if (k < h - 1) return POINT{w - 1, h - 1 - k};              // right column, upwards
+    k -= h - 1;
+    if (k < w - 1) return POINT{w - 1 - k, 0};                  // top row, right to left
+    k -= w - 1;
+    return POINT{0, k};                                         // left column, downwards
+}
 BOOL GetCursorPos(POINT *p)
 {
     if (p) {
-        *p = cursor;
+        *p = cursor_edges ? cursor_on_edge() : cursor;
         if (cursor_jitter) {
             int k = cursor_jitter_reads.fetch_add(1);
             if (k % 64 == 0) ra2_native_test_mouse_delay(1);   // again now and then: Start_Mouse_Thread sets 16

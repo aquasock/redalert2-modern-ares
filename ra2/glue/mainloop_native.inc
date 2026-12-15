@@ -46,11 +46,17 @@ static void RB_Frame_Floor(void)
 // options menu's Save ends in (Save_Game), under <file> (default SAVE0001.SAV) in the write folder;
 // several saves separated by ';' (lane P103: "200,A.SAV;400,B.SAV").
 // RA2_NATIVE_SAVE_LEAVE=1 then aborts the game (PlayerAborts) as the options menu's Abort does.
-// RA2_NATIVE_LOAD_AT=<frame>,<file> (lane P103) loads <file> at that loop frame as the in-game menu's Load does
-// (LoadOptionsClass::Load_File: the scenario out of play, Session.Leave_Game, Load_Game): a save and a load in one run.
+// RA2_NATIVE_LOAD_AT=<frame>,<file> (lane P103) loads <file> at that loop frame as the in-game menu's Load does: a save and
+// a load in one run. Issue 15 part 1.3: inside the in-game menu's frame as Ingame_Menu_Dialog runs it (Pause_Scenario,
+// RB_Dialog_Screen around its dialog loop: the in-play dialogs' screen size with Zoom gestures, a box or a Game interface
+// size), the Load dialog's LoadOptionsClass::Load_File (the scenario out of play, Session.Leave_Game, Load_Game), then
+// Game_Options_Dialog's full redraw and the menu's end (RB_Dialog_Screen(false), Session.Resume, Resume_Scenario).
+#include "loaddlg.h"
 bool Save_Game(const char * file_name, wchar_t const * descr, bool bargraph);
-bool Load_Game(const char * file_name);
 extern bool PlayerAborts;
+void Pause_Scenario(void);
+void Resume_Scenario(void);
+void RB_Dialog_Screen(bool on);   // glue/zoom_native.inc
 
 static void RB_Harness_Save(int frame)
 {
@@ -95,10 +101,13 @@ static void RB_Harness_Save(int frame)
 		}
 	}
 	if (frame == load_at) {
-		ScenarioActive = false;
-		TacticalActive = false;
-		Session.Leave_Game();
-		bool loaded = Load_Game(load_file);
+		Pause_Scenario();
+		RB_Dialog_Screen(true);
+		bool loaded = LoadOptionsClass().Load_File(load_file);
+		Map.Flag_To_Redraw(GS_REDRAW_ALL);
+		RB_Dialog_Screen(false);
+		Session.Resume();
+		Resume_Scenario();
 		char detail[128];
 		snprintf(detail, sizeof(detail), "frame %d: %s %s", frame, loaded ? "loaded" : "load failed", load_file);
 		ra2port_progress("harness-load", detail);

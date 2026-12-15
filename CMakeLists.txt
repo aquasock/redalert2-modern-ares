@@ -182,6 +182,17 @@ if(RA2_NATIVE_YR)
     "$<$<COMPILE_LANGUAGE:CXX>:-frounding-math>"
     "$<$<COMPILE_LANGUAGE:CXX>:-Wno-error=address-of-temporary;-Wno-register;-Wno-c++11-narrowing;-w>"
     "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/port/include/ra2port/prelude.hpp>")
+  # The original calls a destructor by hand and keeps using the object (UnitClass::~UnitClass and Save call
+  # ElectricBolt->~EBolt(), and the bolt stays in EBoltArray). clang 23 drops a destructor's stores to its own object
+  # (-flifetime-dse, on by default; mingw's clang 23.1.4 too), so ~EBolt no longer cleared Owner and the next frame
+  # called Fire_Coord through the freed unit (yr-native-campaign-won-sov07 on the Linux build, SIGSEGV at 0 in
+  # EBolt::FUN_004C2830). Keep those stores where the compiler has the flag (the YR units; the RA2 units take
+  # theirs from ra2/tools/ra2_probe.py).
+  include(CheckCXXCompilerFlag)
+  check_cxx_compiler_flag(-fno-lifetime-dse RA2_HAS_NO_LIFETIME_DSE)
+  if(RA2_HAS_NO_LIFETIME_DSE)
+    target_compile_options(ra2_dialect INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fno-lifetime-dse>")
+  endif()
   if(WIN32)
     # The VC6 dialect on mingw-w64 headers (platform/win/dialect_win.hpp), before the prelude.
     target_compile_options(ra2_dialect BEFORE INTERFACE
@@ -200,7 +211,13 @@ if(RA2_NATIVE_YR)
     set(RA2_NATIVE_CLOSURE_SYSTEM_LIBS "$<TARGET_FILE:SDL3-static>")
   else()
     set(ra2_closure_frameworks Foundation AppKit)
-    set(RA2_NATIVE_CLOSURE_SYSTEM_LIBS "")
+    if(TARGET SDL3-shared)
+      # SDL built from RA2_SDL_SOURCE (lane P98): its own dylib's exports, not Homebrew's (issue #12).
+      set(RA2_NATIVE_CLOSURE_SYSTEM_LIBS "$<TARGET_FILE:SDL3-shared>")
+      set(RA2_NATIVE_CLOSURE_SYSTEM_DEPS SDL3-shared)
+    else()
+      set(RA2_NATIVE_CLOSURE_SYSTEM_LIBS "")
+    endif()
   endif()
   set(ra2_host_frameworks "")
   if(APPLE)

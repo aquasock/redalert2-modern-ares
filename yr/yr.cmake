@@ -187,7 +187,7 @@ add_custom_command(
           --gen "${RA2_NATIVE_YR_GEN}" --out "${RA2_NATIVE_YR_GEN}/yr_original_data.cpp"
           --aliases "${RA2_NATIVE_YR_GEN}/aliases.tsv"
           ${ra2_yr_sys_args} --system-libs ${RA2_NATIVE_CLOSURE_SYSTEM_LIBS}
-  DEPENDS yr_units_objs ra2_port yr_host_objs "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_data.py" "${RA2_NATIVE_YR_GEN}/aliases.tsv"
+  DEPENDS yr_units_objs ra2_port yr_host_objs ${RA2_NATIVE_CLOSURE_SYSTEM_DEPS} "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_data.py" "${RA2_NATIVE_YR_GEN}/aliases.tsv"
           "${CMAKE_CURRENT_SOURCE_DIR}/yr/data/globals.tsv" "${CMAKE_CURRENT_SOURCE_DIR}/tools/link_closure.py"
           $<TARGET_FILE:ra2_port> $<TARGET_OBJECTS:yr_host_objs> $<TARGET_OBJECTS:yr_units_objs>
   COMMAND_EXPAND_LISTS VERBATIM)
@@ -214,7 +214,7 @@ add_custom_command(
           --out "${RA2_NATIVE_YR_GEN}/link_closure.c" --system-libs ${RA2_NATIVE_CLOSURE_SYSTEM_LIBS}
           ${ra2_yr_sys_args} --data-from 0x7E1000
           --aliases "${RA2_NATIVE_YR_GEN}/aliases.tsv" --alias-list "${RA2_NATIVE_YR_GEN}/alias_list.txt"
-  DEPENDS yr_units_objs yr_data_obj ra2_port yr_host_objs "${CMAKE_CURRENT_SOURCE_DIR}/tools/link_closure.py"
+  DEPENDS yr_units_objs yr_data_obj ra2_port yr_host_objs ${RA2_NATIVE_CLOSURE_SYSTEM_DEPS} "${CMAKE_CURRENT_SOURCE_DIR}/tools/link_closure.py"
           $<TARGET_FILE:ra2_port> $<TARGET_OBJECTS:yr_host_objs> $<TARGET_OBJECTS:yr_units_objs> $<TARGET_OBJECTS:yr_data_obj>
   COMMAND_EXPAND_LISTS VERBATIM)
 add_executable(yr-native $<TARGET_OBJECTS:yr_host_objs> $<TARGET_OBJECTS:yr_units_objs> $<TARGET_OBJECTS:yr_data_obj>
@@ -782,3 +782,11 @@ if(RA2_NATIVE_UBSAN_FLOAT AND NOT WIN32)
                          LABELS yr-ubsan)
   endforeach()
 endif()
+
+# ctest yr-native-movie-list (lane P103, the owner's report 2026-12-09): Options > Movies' list draws its rows and a
+# row's Play Movie plays it (yr/tests/yr_movie_list.py; the list painted nothing because its rows are drawn inside
+# GetUpdateRect, and the dialog's result slot was an int, so a row's pointer was truncated and the press crashed)
+add_test(NAME yr-native-movie-list COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tests/yr_movie_list.py"
+         --binary $<TARGET_FILE:yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
+         --work "${CMAKE_CURRENT_BINARY_DIR}/yr-movie-list")
+set_tests_properties(yr-native-movie-list PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

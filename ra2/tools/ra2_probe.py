@@ -44,6 +44,9 @@ def flags(gen, windows=False):
         # clang has -fno-strict-return by default; mingw's clang trapped there (int3: lane P19, Yuri's Revenge's
         # TechnoClass::VoiceDeploy at an MCV's deploy click, "Red Alert 2 stopped" on codex1's PC).
         out.append('-fno-strict-return')
+        # PR #19: keep a destructor's stores to its own object (the original calls ~EBolt() by hand and keeps
+        # using the bolt); clang 23 drops them under -flifetime-dse. Apple clang rejects the flag: Windows only.
+        out.append('-fno-lifetime-dse')
         return out
     return ['-DRA2_NATIVE_YR=1', '-DRA2_NATIVE_RB=1', '-DWIN32', '-D_WIN32', '-D__GNUC_MINOR__=2', '-D__GNUC__=4',
             '-I' + str(ROOT / 'ra2/sdk'), '-I' + str(sdk), '-I' + str(gen / 'hdr'),
