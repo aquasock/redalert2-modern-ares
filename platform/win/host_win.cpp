@@ -132,6 +132,9 @@ void toolbar_place(Rect) {}
 bool toolbar_hit(double, double) { return false; }
 void toolbar_show(bool) {}
 void skip_button_create(void *, void (*)()) {}
+void mods_button_create(void *, void (*)(), bool) {}
+void mods_button_show(bool) {}
+bool mods_screen_present(void *, ModsModel (*)(), void (*)(const std::string &, const std::vector<std::string> &, const std::vector<std::pair<std::string, bool>> &)) { return false; }
 void skip_button_show(bool) {}
 void keys_button_create(void *, void (*)()) {}
 void keys_button_show(bool) {}

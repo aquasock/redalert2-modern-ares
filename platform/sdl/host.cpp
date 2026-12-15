@@ -368,6 +368,15 @@ SDL_Mutex *deferred_lock = nullptr;
 
 void sync_toolbar();
 void toolbar_tapped(int i);
+// The Mods screen (main.cpp opens it; ra2_sdl_host_mods_handler): the button's tap, on the main menu.
+void (*mods_handler)(void *native_window) = nullptr;
+bool mods_icon_only = false;
+void *mods_native_window = nullptr;
+void mods_tapped()
+{
+    fprintf(stderr, "host: mods button tapped\n");
+    if (mods_handler && ra2port::main_menu_shown()) mods_handler(mods_native_window);
+}
 void keys_button_tapped();
 void show_controls();
 void press_escape();
@@ -579,6 +588,10 @@ void update_layout()
             {"keyboard", "Keys"}, {"escape", "Esc"}};
         system_toolbar = hostos::toolbar_create(native, items, kToggleCount, toolbar_tapped);
         if (system_toolbar) hostos::skip_button_create(native, press_escape);
+        if (system_toolbar && mods_handler) {
+            mods_native_window = native;
+            hostos::mods_button_create(native, mods_tapped, mods_icon_only);
+        }
         if (system_toolbar) hostos::keys_button_create(native, keys_button_tapped);
         if (system_toolbar) {
             // Made visible: set to the controls shown now (show_controls follows each change).
@@ -1391,13 +1404,57 @@ void keys_screen_changed()
 }
 // The touch controls follow the game (lane C10): the toolbar in play, the Keys button in the
 // menus, the Skip button during a cutscene (Controls).
+// The Mods button on the Mac (no touch controls): a native button over the window's top left, on the main menu
+// only (the one screen the game can restart from), as the iOS one under Keys. RA2_NATIVE_TEST_OPEN_MODS=1 (tests;
+// iOS too) opens the Mods screen the first time the main menu shows.
+void desktop_mods_button()
+{
+#ifdef __APPLE__
+    if (touch_ui || !mods_handler || !window) return;
+    void *native = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    if (!native) return;
+    static bool shown = false;
+    if (native != mods_native_window) {
+        mods_native_window = native;
+        hostos::mods_button_create(native, mods_tapped, mods_icon_only);
+        shown = false;
+    }
+    bool show = !ra2port::movie_playing() && ra2port_menu_shown() && ra2port::main_menu_shown();
+    if (show == shown) return;
+    shown = show;
+    hostos::mods_button_show(show);
+    static bool test_opened = false;
+    const char *test = getenv("RA2_NATIVE_TEST_OPEN_MODS");
+    if (show && !test_opened && test && *test == '1') {
+        test_opened = true;
+        mods_tapped();
+    }
+#endif
+}
 void show_controls()
 {
+    desktop_mods_button();
     if (!touch_ui) return;
     Controls want = ra2port::movie_playing() ? Controls::movie
                     : ra2port_menu_shown()   ? Controls::menu
                     : ra2_enh_game_in_play() ? Controls::play
                                              : Controls::none;
+    // The Mods button (iOS): on the main menu only, the one screen the game can restart from.
+    if (system_toolbar && mods_handler) {
+        static bool mods_shown = false;
+        bool show = want == Controls::menu && ra2port::main_menu_shown();
+        if (show != mods_shown) {
+            mods_shown = show;
+            hostos::mods_button_show(show);
+            // RA2_NATIVE_TEST_OPEN_MODS=1 (tests, as on the Mac): the Mods screen opened the first time.
+            static bool test_opened = false;
+            const char *test = getenv("RA2_NATIVE_TEST_OPEN_MODS");
+            if (show && !test_opened && test && *test == '1') {
+                test_opened = true;
+                mods_tapped();
+            }
+        }
+    }
     if (want == controls) return;
     // Leaving play: the modes' Ctrl, Alt and Shift must not stay held in a menu or a movie
     // (a held Shift or Ctrl changes what a click does there), and the toolbar showing them is
@@ -2060,6 +2117,95 @@ void hd_update(const void *pixels, int width, int height, int pitch)
 }
 
 bool presents_frozen = false;   // the combined app's swap (lane Y5): the last frame stays
+// A mod's splash picture (Mental Omega's logo), drawn over the game's start-up frames while they are still black
+// (the game reads its archives and rules meanwhile) and never again after its first picture: Splash=<file> in the
+// mod's mod.ini, else splash.png, else Resources/splashScreen.png (a Windows launcher's, Mental Omega's client's).
+// A PNG, centred in the game picture's place, at most 60% of its width and 40% of its height. Drawn with the game's
+// frames, so it takes their layout (drawn at the window's making it showed in a quarter of an iPad's screen).
+std::string mod_splash_path()
+{
+    const char *dir = ra2port::mod_dir();
+    if (!dir || !*dir) return std::string();
+    std::string root = dir;
+    std::vector<std::string> names;
+    if (FILE *f = fopen((root + "/mod.ini").c_str(), "r")) {
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t') ++p;
+            if (strncasecmp(p, "Splash", 6) != 0) continue;
+            p += 6;
+            while (*p == ' ' || *p == '\t') ++p;
+            if (*p != '=') continue;
+            ++p;
+            while (*p == ' ' || *p == '\t') ++p;
+            size_t n = strcspn(p, ";\r\n");
+            while (n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t')) --n;
+            std::string name(p, n);
+            for (char &c : name) if (c == '\\') c = '/';
+            if (!name.empty() && name.find("..") == std::string::npos) names.push_back(name);
+        }
+        fclose(f);
+    }
+    names.push_back("splash.png");
+    names.push_back("Resources/splashScreen.png");
+    for (const std::string &name : names) {
+        std::string path = root + "/" + name;
+        if (access(path.c_str(), R_OK) == 0) return path;
+    }
+    return std::string();
+}
+
+int splash_state = 0;     // 0: not looked for, 1: shown while the frames are black, 2: done
+SDL_Texture *splash_texture = nullptr;
+int splash_w = 0, splash_h = 0;
+
+// Whether the splash goes over this frame (it ends for good at the game's first frame with anything in it).
+bool splash_wanted(const void *pixels, int width, int height, int pitch)
+{
+    if (splash_state == 2) return false;
+    if (splash_state == 0) {
+        splash_state = 2;
+        std::string path = mod_splash_path();
+        if (path.empty()) return false;
+        SDL_Surface *picture = SDL_LoadPNG(path.c_str());
+        if (!picture) {
+            fprintf(stderr, "host: mod splash %s not read: %s\n", path.c_str(), SDL_GetError());
+            return false;
+        }
+        splash_texture = SDL_CreateTextureFromSurface(renderer, picture);
+        splash_w = picture->w;
+        splash_h = picture->h;
+        SDL_DestroySurface(picture);
+        if (!splash_texture) return false;
+        SDL_SetTextureScaleMode(splash_texture, SDL_SCALEMODE_LINEAR);
+        splash_state = 1;
+        fprintf(stderr, "host: mod splash %s (%dx%d)\n", path.c_str(), splash_w, splash_h);
+    }
+    const unsigned char *row = (const unsigned char *)pixels;
+    bool blank = row != nullptr;
+    for (int y = 0; blank && y < height; ++y, row += pitch)
+        for (int x = 0; x < width * 2; ++x)
+            if (row[x]) { blank = false; break; }
+    if (!blank) {
+        SDL_DestroyTexture(splash_texture);
+        splash_texture = nullptr;
+        splash_state = 2;
+        fprintf(stderr, "host: mod splash ends (the game's first picture)\n");
+    }
+    return blank;
+}
+
+void draw_splash(const SDL_FRect &area)
+{
+    if (!splash_texture || area.w <= 0 || area.h <= 0) return;
+    float scale = area.w * 0.6f / splash_w;
+    if (splash_h * scale > area.h * 0.4f) scale = area.h * 0.4f / splash_h;
+    SDL_FRect at = {area.x + (area.w - splash_w * scale) / 2, area.y + (area.h - splash_h * scale) / 2,
+                    splash_w * scale, splash_h * scale};
+    SDL_RenderTexture(renderer, splash_texture, nullptr, &at);
+}
+
 void present_now(const void *pixels, int width, int height, int pitch)
 {
     if (in_background || !renderer) return;     // iOS: no drawing in the background
@@ -2134,6 +2280,7 @@ void present_now(const void *pixels, int width, int height, int pitch)
         drawable_waiting = false;
     }
     float density = pixel_density();
+    bool splash = splash_wanted(pixels, width, height, pitch);
     // The picture (with_hd: and the HD vehicles' overlay; RA2_NATIVE_HD_COMPARE dumps it both ways).
     auto draw_picture = [&](bool with_hd) {
         bool hd_was = hd_shown;
@@ -2161,6 +2308,7 @@ void present_now(const void *pixels, int width, int height, int pitch)
             SDL_RenderTexture(renderer, texture, nullptr, &dst);
             if (hd_shown && hd_texture) SDL_RenderTexture(renderer, hd_texture, nullptr, &dst);
         }
+        if (splash) draw_splash(dst);
         draw_overlay(density);
         hd_shown = hd_was;
     };
@@ -3033,6 +3181,15 @@ void ra2_sdl_host_options(bool app, bool fullscreen, void (*on_quit)())
 }
 // The touch app (iOS, main.cpp; Scout1248): checkpoints when it goes to the background and
 // every `checkpoint_seconds` of play.
+// The Mods screen (main.cpp, iOS): `open` gets the window when the main menu's Mods button is tapped.
+// icon_only: Yuri's Revenge (no room on its main menu for the button's title).
+void ra2_sdl_host_mods_handler(void (*open)(void *native_window), bool icon_only)
+{
+    mods_handler = open;
+    mods_icon_only = icon_only;
+    // The combined app's window outlives an engine: the button made for the first game takes this one's look.
+    if ((system_toolbar || !touch_ui) && mods_native_window) hostos::mods_button_create(mods_native_window, mods_tapped, icon_only);
+}
 void ra2_sdl_host_touch_options(int checkpoint_seconds)
 {
     checkpoints = true;

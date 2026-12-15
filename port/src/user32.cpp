@@ -1207,6 +1207,7 @@ BOOL CharToOemBuffA(const char *src, char *dst, DWORD n) { if (src != dst) memmo
 // ---- rectangles and strings ----------------------------------------------
 
 BOOL SetRect(RECT *r, int l, int t, int rr, int b) { if (!r) return 0; *r = {l, t, rr, b}; return 1; }
+BOOL OffsetRect(RECT *r, int dx, int dy) { if (!r) return 0; r->left += dx; r->right += dx; r->top += dy; r->bottom += dy; return 1; }
 BOOL IntersectRect(RECT *out, const RECT *a, const RECT *b)
 {
     RECT r = {a->left > b->left ? a->left : b->left, a->top > b->top ? a->top : b->top,
@@ -1925,6 +1926,18 @@ void set_game_toggle(const char *label, void (*clicked)())
 {
     toggle_label = label ? label : "";
     toggle_clicked = clicked;
+}
+// The main menu is up and no other dialog over it (the Mods button and its restart; combined app only:
+// the menu is known by its game toggle).
+bool main_menu_shown()
+{
+    Window *menu = toggle_menu ? win(toggle_menu) : nullptr;
+    if (!menu || !menu->visible) return false;
+    for (HWND d : dialog_windows) {
+        Window *dw = win(d);
+        if (d != toggle_menu && dw && dw->visible) return false;
+    }
+    return true;
 }
 void request_game_exit()
 {

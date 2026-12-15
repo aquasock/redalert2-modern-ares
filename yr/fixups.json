@@ -1891,6 +1891,30 @@
    "why": "Native addition (lane P100, codex1's real-PC check of 0.1.1, 2026-12-03; not original behaviour): the Options dialog's Set Game Resolution lists modes wider than 1024 or taller than 768 only with RA2MD.INI's [Video] AllowHiResModes (the Options dialog's mode list in mainopt.cpp, as the original). On Windows (and the Mac with widescreen off) the port's driver offers 12 modes (lane P99: the usual 16:9 and 16:10 ones) but only 640x480, 800x600 and 1024x768 reached the list unless the player's INI set the key. Set for the session after the settings are read, on every platform; Save_Settings never writes the key, so the player's INI is untouched."
   },
   {
+   "file": "src/ccfile.cpp",
+   "old": "// FUNCTION: GAMEMD 0x004739F0\n",
+   "new": "extern \"C\" char const * ra2port_game_file_name(char const * name);   // port/src/port_core.cpp\n// FUNCTION: GAMEMD 0x004739F0\n",
+   "why": "A mod's file renames (mod.ini [Renames], Mental Omega's RULESMD.INI=RULESMO.INI and others; its cncnet5mo.dll changes those names in gamemd.exe): declared for the three name settings below."
+  },
+  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\tCDFileClass::Set_Name(filename);\n}",
+   "new": "\tAvailability = 0;\n\tCDFileClass::Set_Name(ra2port_game_file_name(filename));\n}",
+   "why": "CCFileClass(char const *): the name as the mod renames it (unchanged without renames), so a file inside a MIX is found by the mod's name too."
+  },
+  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\tCDFileClass::Set_Name(name);\n}",
+   "new": "\tAvailability = 0;\n\tCDFileClass::Set_Name(ra2port_game_file_name(name));\n}",
+   "why": "CCFileClass(Wstring const &): the same."
+  },
+  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\treturn(CDFileClass::Set_Name(filename));\n}",
+   "new": "\tAvailability = 0;\n\treturn(CDFileClass::Set_Name(ra2port_game_file_name(filename)));\n}",
+   "why": "CCFileClass::Set_Name: the same."
+  },
+  {
    "file": "src/lcwstraw.cpp",
    "old": "\t\t\t\t\tcopy_ptr = dest_ptr + 4 - ((unsigned) dest_ptr & 0x3);\n\t\t\t\t\tcount -= (copy_ptr - dest_ptr);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n\n\t\t\t\t\tword_dest_ptr = (unsigned*) dest_ptr;\n\n\t\t\t\t\tdest_ptr += (count & 0xfffffffc);\n\n\t\t\t\t\twhile (word_dest_ptr < (unsigned*) dest_ptr) {\n\t\t\t\t\t\t*word_dest_ptr\t\t= word_data;\n\t\t\t\t\t\t*(word_dest_ptr + 1) = word_data;\n\t\t\t\t\t\tword_dest_ptr += 2;\n\t\t\t\t\t}\n\n\t\t\t\t\tcopy_ptr = dest_ptr + (count & 0x3);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n",
    "new": "\t\t\t\t\t(void)word_dest_ptr; (void)word_data;\n\t\t\t\t\twhile (count--) *dest_ptr++ = data;\n",
@@ -1945,6 +1969,24 @@
    "why": "Pick on an empty list (15 callers: weapon Report= sounds, voices, DieSound=, Explosion=, DestroyAnim=, DeadBodies=, WeatherConClouds=) took an index modulo 0, which on ARM is 0 with no trap and read past the list: Mental Omega's Mercury cannon (no Report=) crashed. Empty now gives none: -1 for a sound list (VocClass ignores it), NULL for a type (AnimClass skips a NULL type). Replaces the two call-site guards in src/building.cpp and src/droppod.cpp."
   },
   {
+   "file": "src/mixfile.cpp",
+   "old": "// FUNCTION: GAMEMD 0x005B4430\nbool MixFileClass::Offset(",
+   "new": "extern \"C\" const char *ra2port_mod_file_source(const char *name);     // port/src/port_core.cpp: mod.ini [Sources]\nextern \"C\" const char *ra2port_game_file_name(const char *name);      // port/src/port_core.cpp: mod.ini [Renames]\n// FUNCTION: GAMEMD 0x005B4430\nbool MixFileClass::Offset(",
+   "why": "Declarations for the [Sources] lookup below."
+  },
+  {
+   "file": "src/mixfile.cpp",
+   "old": "\tSubBlock key;\n\tkey.CRC = crc;\n\n\tptr = List.First();\n\twhile (ptr->Is_Valid()) {\n\t\tSubBlock * block;\n\n\t\tblock = Binary_Search<SubBlock>(ptr->HeaderBuffer, ptr->Count, key);\n\t\tif (block != NULL) {\n",
+   "new": "\tSubBlock key;\n\tkey.CRC = crc;\n\n\t// The mod's choice of archive for this file (its mod.ini [Sources]): that archive first, then all as usual.\n\tchar const * want = ra2port_mod_file_source(upper);\n\tchar const * want_renamed = want ? ra2port_game_file_name(want) : NULL;\n\tint pass = want ? 0 : 1;\n\twhile (pass < 2) {\n\tptr = List.First();\n\twhile (ptr->Is_Valid()) {\n\t\tSubBlock * block;\n\n\t\tif (pass == 0) {\n\t\t\tchar const * base = ptr->Filename ? ptr->Filename : \"\";\n\t\t\tfor (char const * p = base; *p; ++p) if (*p == '/' || *p == '\\\\') base = p + 1;\n\t\t\tif (stricmp(base, want) != 0 && (want_renamed == NULL || stricmp(base, want_renamed) != 0)) {\n\t\t\t\tptr = ptr->Next();\n\t\t\t\tcontinue;\n\t\t\t}\n\t\t}\n\t\tblock = Binary_Search<SubBlock>(ptr->HeaderBuffer, ptr->Count, key);\n\t\tif (block != NULL) {\n",
+   "why": "A mod's mod.ini [Sources] <file>=<archive>: the file is taken from that archive when it is loaded and holds it, else from the first that does, as before. Mental Omega's expandmo97.mix replaces the menu's title movie (RA2TS_L.BIK) with a still \"Game has launched incorrectly\" banner, as its launcher never shows the menus; this app does, and RA2TS_L.BIK=expandmo96.mix plays its own title."
+  },
+  {
+   "file": "src/mixfile.cpp",
+   "old": "\t\tptr = ptr->Next();\n\t}\n\n\treturn(false);\n}\n",
+   "new": "\t\tptr = ptr->Next();\n\t}\n\tpass++;\n\t}\n\n\treturn(false);\n}\n",
+   "why": "The end of the [Sources] pass loop above."
+  },
+  {
    "file": "src/scenario.cpp",
    "old": "\t\t\tDebugString(\"Multiplayer start waypoint found at cell %d,%d\\n\", Scen->Get_Waypoint_Cell(waycount).X, Scen->Get_Waypoint_Cell(waycount).Y);",
    "new": "\t\t\tfprintf(stderr, \"scenario: start waypoint %d at cell %d,%d\\n\", waycount, Scen->Get_Waypoint_Cell(waycount).X, Scen->Get_Waypoint_Cell(waycount).Y);",
@@ -1963,6 +2005,24 @@
    "why": "The multiplayer start points to the log (the release build's DebugString is empty): which the map gave, how many were short, which were made up."
   },
   {
+   "file": "src/init.cpp",
+   "old": "void FUN_005312A0(void);\n",
+   "new": "void FUN_005312A0(void);\nextern \"C\" bool ra2port_mod_skip_startup(void);   // port_core.cpp: mod.ini [Mod] SkipStartup\n",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): the declaration."
+  },
+  {
+   "file": "src/init.cpp",
+   "old": "\tPlay_Movie(\"EA_WWLOGO\", THEME_NONE, 1, 1, 1, 0);\n\tFUN_005312A0();\n",
+   "new": "\tif (!ra2port_mod_skip_startup()) {\n\t\tPlay_Movie(\"EA_WWLOGO\", THEME_NONE, 1, 1, 1, 0);\n\t\tFUN_005312A0();\n\t}\n",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): no logo movie or \"Loading...\" start-up screen, as the CnCNet spawner (cncnet5.dll patches the calls at 0x52C5EE and 0x52C5F3 to return at once). Mental Omega's string table gives that screen a \"launched incorrectly\" text its launcher never lets show."
+  },
+  {
+   "file": "src/init.cpp",
+   "old": "\tif (Special.IsFromInstall) {\n\t\tPlay_Movie(\"A00_F00E\"",
+   "new": "\tif (Special.IsFromInstall && !ra2port_mod_skip_startup()) {\n\t\tPlay_Movie(\"A00_F00E\"",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): no install intro movie (the spawner's patch at 0x52CB69)."
+  },
+  {
    "file": "src/sidebar.cpp",
    "old": "\tif (BuildableCount <= MAX_BUILDABLES) {\n",
    "new": "\tif (BuildableCount >= MAX_BUILDABLES) {\n\t\tstatic bool told = false;\n\t\tif (!told) { told = true; fprintf(stderr, \"sidebar: strip %d is full (%d items): the rest are left off\\n\", ID, BuildableCount); }\n\t}\n\tif (BuildableCount < MAX_BUILDABLES) {\n",
@@ -1979,6 +2039,12 @@
    "old": "\t\t\tif (abs_diff > FACING_E && abs_diff < FACING_W && face != FACING_COUNT) {\n\t\t\t\tCellClass * & neighbor = from_pptr[_offsets[face]];\n",
    "new": "\t\t\tif (abs_diff > FACING_E && abs_diff < FACING_W && face != FACING_COUNT && from_pptr[_offsets[face]] != NULL) {   /* native: no cell past the map's edge */\n\t\t\t\tCellClass * & neighbor = from_pptr[_offsets[face]];\n",
    "why": "A train (IsTrain=yes) next to the map's edge: Find_Path_Regular marks the cells behind it as visited and read each neighbour of the start cell through Map.Array without a check; past the edge the slot is null and the read faulted (address 0x32, CellID). Mental Omega's trains hit it in an autopilot skirmish (map 3, frame 4695). A missing neighbour is skipped: there is nothing there to mark."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\tCCINIClass ini;\n\tCCFileClass file(fname);\n",
+   "new": "\tCCINIClass ini;\n\tchar const *Yr_Mod_Scenario(char const *fname);   // NATIVE (lane C16): glue/yr_game_mode.cpp\n\tCCFileClass file(Yr_Mod_Scenario(fname));\n",
+   "why": "Native addition (lane C16, mod game modes; not original behaviour): Read_Scenario_INI 0x00686730 reads a skirmish or multiplayer map merged with the mod's game mode (a mod launcher's map code, as Mental Omega's client writes spawnmap.ini: the mode's INI/Map Code/<mode>.ini, then the checked options' INIs; port/src/mod_game_mode.cpp). Scen->ScenarioName keeps the map's own name. Unchanged without a mod, in a campaign, or for a mod without game modes."
   }
  ]
 }

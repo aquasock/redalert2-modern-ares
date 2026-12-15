@@ -41,6 +41,44 @@ std::string &write_root() { static std::string d; return d; }
 // string tables and shapes, expand##.mix (Init_Bootstrap_Mixfiles lists them through
 // FindFirstFileA, which lists the layers merged). The mod folder is never written.
 std::string &mod_root() { static std::string d; return d; }
+// Map packs (the Mods screen; set_pack_dirs): read layers after the mod's and ahead of the write overlay and
+// the installation, in the order given. A pack is loose map files (.map, .mpr, .yrm, .mmx, .yro and their
+// previews) the game finds by listing its folder (FindFirstFileA merges the layers' listings).
+std::vector<std::string> &pack_roots() { static std::vector<std::string> d; return d; }
+std::vector<std::pair<std::string, std::string>> &mod_renames() { static std::vector<std::pair<std::string, std::string>> d; return d; }
+// name renamed by the mod's [Renames] (set_mod_renames), or as it is.
+std::string renamed(const std::string &name)
+{
+    for (const auto &r : mod_renames()) {
+        const std::string &pat = r.first;
+        if (pat.size() != name.size()) continue;
+        bool match = true;
+        for (size_t i = 0; i < pat.size() && match; ++i)
+            match = pat[i] == '#' ? isdigit((unsigned char)name[i]) != 0 : tolower((unsigned char)pat[i]) == tolower((unsigned char)name[i]);
+        if (!match) continue;
+        std::string out = r.second;
+        // Each '#' of the replacement takes the name's digit at the same place in the pattern.
+        size_t from = 0;
+        for (char &c : out) {
+            if (c != '#') continue;
+            from = pat.find('#', from);
+            if (from == std::string::npos) break;
+            c = name[from++];
+        }
+        return out;
+    }
+    return name;
+}
+// The read layers in order: the mod, the map packs, the write overlay, the installation (empty ones skipped).
+std::vector<const std::string *> read_roots()
+{
+    std::vector<const std::string *> roots;
+    if (!mod_root().empty()) roots.push_back(&mod_root());
+    for (const std::string &p : pack_roots()) if (!p.empty()) roots.push_back(&p);
+    if (!write_root().empty()) roots.push_back(&write_root());
+    if (!data_root().empty()) roots.push_back(&data_root());
+    return roots;
+}
 const Host *current_host = nullptr;
 const uintptr_t HANDLE_BASE = 0x100;
 }
@@ -242,7 +280,7 @@ std::string resolve_below(const std::string &root, const std::string &rel, bool 
 // or "" when it is below none of them.
 std::string layer_relative(const std::string &host)
 {
-    for (const std::string *root : {&mod_root(), &write_root(), &data_root()}) {
+    for (const std::string *root : read_roots()) {
         if (root->empty()) continue;
         if (host.compare(0, root->size(), *root) == 0 && (host.size() == root->size() || host[root->size()] == '/'))
             return host.size() == root->size() ? std::string("/") : host.substr(root->size());
@@ -262,7 +300,7 @@ std::vector<std::string> layer_dirs(const std::string &host_dir)
         dirs.push_back(host_dir);
         return dirs;
     }
-    for (const std::string *root : {&mod_root(), &write_root(), &data_root()}) {
+    for (const std::string *root : read_roots()) {
         if (root->empty()) continue;
         bool found = false;
         std::string d = rel == "/" ? *root : resolve_below(*root, rel, &found);
@@ -278,6 +316,32 @@ std::vector<std::string> layer_dirs(const std::string &host_dir)
 }
 
 void set_mod_dir(const char *dir) { mod_root() = dir ? dir : ""; }
+void set_pack_dirs(const std::vector<std::string> &dirs) { pack_roots() = dirs; }
+bool mod_renames_empty() { return mod_renames().empty(); }
+std::vector<std::pair<std::string, std::string>> &mod_sources() { static std::vector<std::pair<std::string, std::string>> d; return d; }
+bool &mod_skip_startup() { static bool skip = false; return skip; }
+void set_mod_skip_startup(bool skip)
+{
+    mod_skip_startup() = skip;
+    if (skip) fprintf(stderr, "mod: start-up movies and screen skipped, as its launcher does\n");
+}
+std::vector<std::pair<std::string, std::string>> &mod_strings() { static std::vector<std::pair<std::string, std::string>> d; return d; }
+void set_mod_strings(const std::vector<std::pair<std::string, std::string>> &strings)
+{
+    mod_strings() = strings;
+    for (const auto &s : strings) fprintf(stderr, "mod: string %s set\n", s.first.c_str());
+}
+void set_mod_sources(const std::vector<std::pair<std::string, std::string>> &sources)
+{
+    mod_sources() = sources;
+    for (const auto &s : sources) fprintf(stderr, "mod: file %s taken from %s\n", s.first.c_str(), s.second.c_str());
+}
+std::string renamed_file(const std::string &name) { return renamed(name); }
+void set_mod_renames(const std::vector<std::pair<std::string, std::string>> &renames)
+{
+    mod_renames() = renames;
+    for (const auto &r : renames) fprintf(stderr, "mod: file %s read as %s\n", r.first.c_str(), r.second.c_str());
+}
 const char *mod_dir() { return mod_root().empty() ? nullptr : mod_root().c_str(); }
 
 int host_path_missing() { return last_lookup; }
@@ -301,6 +365,12 @@ char *host_path(const char *game_path, char *out, size_t n)
         if (stat(p.c_str(), &st) == 0) { snprintf(out, n, "%s", p.c_str()); return out; }
         p = p.substr(1);
     }
+    if (!mod_renames().empty()) {
+        size_t slash = p.find_last_of('/');
+        std::string name = slash == std::string::npos ? p : p.substr(slash + 1);
+        std::string to = renamed(name);
+        if (to != name) p = (slash == std::string::npos ? "" : p.substr(0, slash + 1)) + to;
+    }
     std::string result = base;
     size_t start = 0;
     while (start <= p.size()) {
@@ -317,20 +387,42 @@ char *host_path(const char *game_path, char *out, size_t n)
         if (slash == std::string::npos) break;
         start = slash + 1;
     }
-    if (!mod_root().empty()) {
-        // The mod's twin, when it exists (any case), is the file the game reads (lane C16):
-        // ahead of the write folder's and the installation's.
+    if (!mod_root().empty() || !pack_roots().empty()) {
+        // The mod's twin, then a map pack's, when it exists (any case), is the file the game reads
+        // (lane C16): ahead of the write folder's and the installation's.
         // Files only: a folder stays the installation's (or the write folder's), and its listing
-        // merges the mod's (layer_dirs).
+        // merges the mod's and the packs' (layer_dirs).
         std::string rel = layer_relative(result);
         if (!rel.empty() && rel != "/") {
-            bool found = false;
-            std::string twin = resolve_below(mod_root(), rel, &found);
-            struct stat st;
-            if (found && stat(twin.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
-                last_lookup = 0;
-                snprintf(out, n, "%s", twin.c_str());
-                return out;
+            std::vector<const std::string *> layers;
+            if (!mod_root().empty()) layers.push_back(&mod_root());
+            for (const std::string &p : pack_roots()) if (!p.empty()) layers.push_back(&p);
+            for (const std::string *layer : layers) {
+                bool found = false;
+                std::string twin = resolve_below(*layer, rel, &found);
+                struct stat st;
+                if (found && stat(twin.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+                    // A file the game wrote over the mod's (its settings: Mental Omega ships RA2MO.ini,
+                    // the game saves the player's choices to the write folder) is read back from there
+                    // when it is newer than the mod's: else the settings never came back (the side
+                    // chosen, the colour). A mod updated since keeps its own.
+                    if (layer == &mod_root() && !write_root().empty()) {
+                        std::string w = overlay_path(result);
+                        bool wfound = false;
+                        if (w.size() > write_root().size()) {
+                            std::string wtwin = resolve_below(write_root(), w.substr(write_root().size()), &wfound);
+                            struct stat wst;
+                            if (wfound && stat(wtwin.c_str(), &wst) == 0 && S_ISREG(wst.st_mode) && wst.st_mtime >= st.st_mtime) {
+                                last_lookup = 0;
+                                snprintf(out, n, "%s", wtwin.c_str());
+                                return out;
+                            }
+                        }
+                    }
+                    last_lookup = 0;
+                    snprintf(out, n, "%s", twin.c_str());
+                    return out;
+                }
             }
         }
     }
@@ -368,6 +460,15 @@ std::string overlay_path(const std::string &host)
     else if (!mod_root().empty() && host.compare(0, mod_root().size(), mod_root()) == 0 &&
              (host.size() == mod_root().size() || host[mod_root().size()] == '/'))
         rel = host.substr(mod_root().size());     // a write over a mod's file goes to the write folder (lane C16)
+    else if ([&] {
+                 for (const std::string &p : pack_roots())
+                     if (!p.empty() && host.compare(0, p.size(), p) == 0 && (host.size() == p.size() || host[p.size()] == '/')) {
+                         rel = host.substr(p.size());     // and over a map pack's
+                         return true;
+                     }
+                 return false;
+             }())
+        ;
     else
         rel = "/" + host.substr(host.rfind('/') == std::string::npos ? 0 : host.rfind('/') + 1);
     return write_root() + rel;
@@ -610,3 +711,44 @@ extern "C" uint32_t ra2port_install_id(void)
     }
     return ra2port::install_id;
 }
+
+// The game's file names as the mod renames them (yr/fixups.json, CCFileClass: a file inside a MIX
+// is looked up by name, which host_path never sees). Unchanged without renames. The buffer is the
+// caller's thread's until its next call: Set_Name copies the name.
+extern "C" const char *ra2port_game_file_name(const char *name)
+{
+    if (!name || ra2port::mod_renames_empty()) return name;
+    static thread_local char buffer[512];
+    std::string base = name, dir;
+    size_t slash = base.find_last_of("/\\");
+    if (slash != std::string::npos) { dir = base.substr(0, slash + 1); base = base.substr(slash + 1); }
+    std::string to = ra2port::renamed_file(base);
+    if (to == base) return name;
+    snprintf(buffer, sizeof buffer, "%s%s", dir.c_str(), to.c_str());
+    return buffer;
+}
+
+// The archive the mod takes a file from (set_mod_sources; its mod.ini [Sources]), or NULL: MixFileClass::Offset
+// (yr/fixups.json) looks there first. name: the name the game asks for, any case.
+extern "C" const char *ra2port_mod_file_source(const char *name)
+{
+    if (!name) return nullptr;
+    const char *base = name;
+    for (const char *p = name; *p; ++p) if (*p == '/' || *p == '\\') base = p + 1;
+    for (const auto &s : ra2port::mod_sources())
+        if (!strcasecmp(s.first.c_str(), base)) return s.second.c_str();
+    return nullptr;
+}
+
+// The mod's string table label number index (set_mod_strings; its mod.ini [Strings]): false past the last. The
+// text is UTF-8.
+extern "C" bool ra2port_mod_string(int index, const char **label, const char **text)
+{
+    if (index < 0 || index >= (int)ra2port::mod_strings().size()) return false;
+    *label = ra2port::mod_strings()[index].first.c_str();
+    *text = ra2port::mod_strings()[index].second.c_str();
+    return true;
+}
+
+// Whether the mod's launcher skips the start-up movies and screen (set_mod_skip_startup).
+extern "C" bool ra2port_mod_skip_startup(void) { return ra2port::mod_skip_startup(); }
