@@ -56,13 +56,39 @@ if(WIN32)
     message(FATAL_ERROR "yr_sdk.py (mingw-i686) failed")
   endif()
 endif()
+# The engine extension (RA2_YR_EXTENSION, CMakeLists.txt): its extension.cmake sets
+#   RA2_EXT_FIXUPS      fixup rows applied after yr/fixups.json (one JSON file)
+#   RA2_EXT_APPENDS     glue .inc files the rows append
+#   RA2_EXT_SOURCES     .cpp files built with the YR units' dialect and headers
+#   RA2_EXT_INCLUDE_DIRS, RA2_EXT_DEFINITIONS   for the units and the host
+set(RA2_EXT_FIXUPS "")
+set(RA2_EXT_APPENDS "")
+set(RA2_EXT_SOURCES "")
+set(RA2_EXT_INCLUDE_DIRS "")
+set(RA2_EXT_DEFINITIONS "")
+if(RA2_YR_EXTENSION)
+  if(NOT EXISTS "${RA2_YR_EXTENSION}/extension.cmake")
+    message(FATAL_ERROR "RA2_YR_EXTENSION=${RA2_YR_EXTENSION} has no extension.cmake")
+  endif()
+  set(RA2_EXT_DIR "${RA2_YR_EXTENSION}")
+  include("${RA2_YR_EXTENSION}/extension.cmake")
+  message(STATUS "Yuri's Revenge extension: ${RA2_YR_EXTENSION}")
+endif()
+set(ra2_ext_fixups "")
+if(RA2_EXT_FIXUPS)
+  set(ra2_ext_fixups --extra-fixups "${RA2_EXT_FIXUPS}")
+endif()
 execute_process(
   COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_units.py" --out "${RA2_NATIVE_YR_GEN}"
+          ${ra2_ext_fixups}
   RESULT_VARIABLE ra2_yr_rc)
 if(ra2_yr_rc)
   message(FATAL_ERROR "yr_units.py failed")
 endif()
 file(GLOB ra2_yr_appends "${CMAKE_CURRENT_SOURCE_DIR}/yr/glue/*.inc")   # fixups.json "append" files
+if(RA2_YR_EXTENSION)
+  list(APPEND ra2_yr_appends ${RA2_EXT_APPENDS} ${RA2_EXT_FIXUPS} "${RA2_YR_EXTENSION}/extension.cmake")
+endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ra2_yr_appends}
   "${CMAKE_CURRENT_SOURCE_DIR}/yr/fixups.json" "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_units.py"
   "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_sdk.py" "${CMAKE_CURRENT_SOURCE_DIR}/yr/data/member_aliases.tsv"
@@ -70,6 +96,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ra2_yr_appends}
   "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_coff.py" "${CMAKE_CURRENT_SOURCE_DIR}/tools/coff_asm_labels.py")
 include("${RA2_NATIVE_YR_GEN}/units.cmake")
 file(GLOB ra2_yr_glue CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/yr/glue/*.cpp")
+if(RA2_YR_EXTENSION)
+  # The extension's code builds with the YR units' dialect and headers, as the glue does.
+  list(APPEND ra2_yr_glue ${RA2_EXT_SOURCES})
+endif()
 set(ra2_yr_headers "SHELL:-idirafter ${RA2_NATIVE_YR_GEN}/mingw")
 if(WIN32)
   # COFF spellings of the Mach-O assembler labels in the units and the glue (cmake/windows.cmake).
@@ -98,6 +128,18 @@ target_compile_options(yr_units_objs PRIVATE ${ra2_yr_dialect_options}
   # gives the repeats, so it goes in __DATA, where ld64 keeps the first.
   -fno-zero-initialized-in-bss)
 target_compile_definitions(yr_units_objs PRIVATE WIN32 _WIN32 __GNUC__=4 __GNUC_MINOR__=2 RA2_NATIVE_YR=1)
+if(RA2_YR_EXTENSION)
+  target_compile_definitions(yr_units_objs PRIVATE ${RA2_EXT_DEFINITIONS})
+  target_include_directories(yr_units_objs PRIVATE ${RA2_EXT_INCLUDE_DIRS})
+endif()
+# The save layouts' dumps (tools/original_layouts.py) compile the units as they are built: with the extension's too.
+set(ra2_ext_layout_args "")
+foreach(d ${RA2_EXT_INCLUDE_DIRS})
+  list(APPEND ra2_ext_layout_args --ext-include "${d}")
+endforeach()
+foreach(d ${RA2_EXT_DEFINITIONS})
+  list(APPEND ra2_ext_layout_args --ext-define "${d}")
+endforeach()
 if(WIN32)
   target_compile_options(yr_units_objs BEFORE PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/yr/sdk/yr_win_first.h")
 endif()
@@ -114,6 +156,9 @@ target_include_directories(yr_units_objs BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_
 add_library(yr_host_objs OBJECT ${ra2_host_sources})
 target_link_libraries(yr_host_objs PRIVATE SDL3::SDL3 ra2_port)
 target_compile_definitions(yr_host_objs PRIVATE RA2_NATIVE_GAME=1 RA2_NATIVE_YR=1)
+if(RA2_YR_EXTENSION)
+  target_compile_definitions(yr_host_objs PRIVATE ${RA2_EXT_DEFINITIONS})
+endif()
 
 # How the link tools read the objects (lane Y13: COFF on Windows, read in the Mach-O spelling).
 if(WIN32)
@@ -153,7 +198,7 @@ file(GLOB ra2_yr_i686_shims "${CMAKE_CURRENT_SOURCE_DIR}/yr/sdk/i686/*")
 add_custom_command(
   OUTPUT "${RA2_NATIVE_YR_GEN}/original_layouts.cpp"
   COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/original_layouts.py" --game yr
-          --build "${CMAKE_CURRENT_BINARY_DIR}" --out "${RA2_NATIVE_YR_GEN}/original_layouts.cpp" ${ra2_original_layouts_target}
+          --build "${CMAKE_CURRENT_BINARY_DIR}" --out "${RA2_NATIVE_YR_GEN}/original_layouts.cpp" ${ra2_original_layouts_target} ${ra2_ext_layout_args}
           --report "${RA2_NATIVE_YR_GEN}/original_layouts.json"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/original_layouts.py" "${CMAKE_CURRENT_SOURCE_DIR}/yr/data/original_save_types.txt"
           "${CMAKE_CURRENT_SOURCE_DIR}/port/include/ra2port/prelude.hpp" "${CMAKE_CURRENT_SOURCE_DIR}/yr/sdk/yr_prelude.h"
@@ -230,7 +275,7 @@ if(WIN32)
   # Windows (LLP64) layout.
   add_test(NAME yr-native-original-layouts COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/original_layouts.py"
            --game yr --build "${CMAKE_CURRENT_BINARY_DIR}" --out "${CMAKE_CURRENT_BINARY_DIR}/yr_original_layouts_check.cpp"
-           ${ra2_original_layouts_target} --check)
+           ${ra2_original_layouts_target} ${ra2_ext_layout_args} --check)
   include("${CMAKE_CURRENT_SOURCE_DIR}/yr/combined.cmake")   # lane Y16: RA2.exe (target RA2YRNative) and the engine DLLs
   return()   # the other ctests below run the Mac build
 endif()
@@ -304,7 +349,8 @@ set_tests_properties(yr-native-skirmish-long PROPERTIES SKIP_RETURN_CODE 77 TIME
 # layout of gamemd.exe's size whose members all pair with the arm64 layout, and every vtable owner's name
 # could be mangled (tools/original_layouts.py --game yr --check).
 add_test(NAME yr-native-original-layouts COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/original_layouts.py"
-         --game yr --build "${CMAKE_CURRENT_BINARY_DIR}" --out "${CMAKE_CURRENT_BINARY_DIR}/yr_original_layouts_check.cpp" --check)
+         --game yr --build "${CMAKE_CURRENT_BINARY_DIR}" --out "${CMAKE_CURRENT_BINARY_DIR}/yr_original_layouts_check.cpp"
+         ${ra2_ext_layout_args} --check)
 # ctest yr-native-member-aliases (lane Y15): yr/data/member_aliases.tsv (gamemd.exe globals inside a defined
 # object, bound to its members) is what this build's layouts and undefined globals give.
 add_test(NAME yr-native-member-aliases COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_member_aliases.py"

@@ -156,6 +156,13 @@ include(ra2/ra2.cmake)
 # (yr/combined.cmake: Red Alert 2 from the rebuild and Yuri's Revenge behind one thin host). From redalert2-decomp's
 # native/CMakeLists.txt, which defined the names below for them.
 option(RA2_NATIVE_YR "Also build yr-native, Yuri's Revenge from the pinned ra2-decomp tree (vendor/ra2-decomp)" OFF)
+# An engine extension for Yuri's Revenge, kept in its own folder or repository and built in by whoever builds
+# this (yr/yr.cmake): the folder's extension.cmake lists its sources, glue and fixup rows (docs/extensions.md).
+set(RA2_YR_EXTENSION "" CACHE PATH "Folder of a Yuri's Revenge engine extension to build in (it has an extension.cmake); empty: none")
+option(RA2_WITH_ARES "Shorthand: RA2_YR_EXTENSION is the Ares extension cloned beside this repository (../ra2yr-ares)" OFF)
+if(RA2_WITH_ARES AND NOT RA2_YR_EXTENSION)
+  get_filename_component(RA2_YR_EXTENSION "${CMAKE_CURRENT_SOURCE_DIR}/../ra2yr-ares" ABSOLUTE)
+endif()
 option(RA2_NATIVE_COMBINED "Also build the combined app: Red Alert 2 and Yuri's Revenge in one (needs RA2_NATIVE_YR)" OFF)
 option(RA2_NATIVE_ONE_EXECUTABLE "Also build ra2yr-one: both engines linked into one executable (the iOS form)" OFF)
 if(RA2_NATIVE_COMBINED AND NOT RA2_NATIVE_YR)

@@ -505,6 +505,9 @@ GAME = 'ra2'
 YR_TYPES = ROOT / 'yr/data/original_save_types.txt'
 YR_SDK = ROOT / 'yr/sdk'
 YR_DEFINES = ['-DRA2_NATIVE_YR=1', '-DWIN32', '-D_WIN32', '-D__GNUC_MINOR__=2', '-D__GNUC__=4', '-DNDEBUG']
+# An engine extension's include folders and definitions (RA2_YR_EXTENSION, yr/yr.cmake: --ext-include, --ext-define),
+# which its fixup rows make the units include: added to every YR unit's command.
+YR_EXT_ARGS = []
 YR_WARNINGS = ['-Wno-error=address-of-temporary', '-Wno-register', '-Wno-c++11-narrowing']
 
 
@@ -552,7 +555,7 @@ def yr_i686_support(build, cache):
 
 def yr_args(build, unit, triple, cache):
     gen = build / 'gen-yr'
-    inc = ['-I', str(YR_SDK), '-I', str(gen / 'hdr'), '-I', str(gen / 'hdr/vqalib')]
+    inc = ['-I', str(YR_SDK), '-I', str(gen / 'hdr'), '-I', str(gen / 'hdr/vqalib')] + YR_EXT_ARGS
     if triple == 'i686':
         d = yr_i686_support(build, cache)
         return (['clang++', '-target', 'i686-pc-windows-msvc', '-ffreestanding', '-U_MSC_VER', '-D_X86_=1',
@@ -731,8 +734,11 @@ def main():
     ap.add_argument('--cxx', help='the native compiler (--target windows: the build\'s x86_64-w64-mingw32-clang++)')
     ap.add_argument('--game', choices=('ra2', 'yr'), default='ra2',
                     help='the game: Red Alert 2 (default) or Yuri\'s Revenge (the YR units of a -DRA2_NATIVE_YR=ON build)')
+    ap.add_argument('--ext-include', action='append', default=[], help='an engine extension\'s include folder (YR)')
+    ap.add_argument('--ext-define', action='append', default=[], help='an engine extension\'s definition (YR)')
     args = ap.parse_args()
     global NATIVE, GAME
+    YR_EXT_ARGS.extend(['-I%s' % d for d in args.ext_include] + ['-D%s' % d for d in args.ext_define])
     GAME = args.game
     if GAME == 'yr' and args.types == TYPES:
         args.types = YR_TYPES

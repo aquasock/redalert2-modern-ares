@@ -129,6 +129,45 @@ RA2_DATA_DIR=<your game folder> ra2/tools/ra2_ios.sh run-imported <simulator udi
 The game never writes to your installation: a test run writes to `--write-dir`; the app keeps its own files in
 `~/Library/Application Support/RA2Native` (Mac) or its container (iOS).
 
+## Mods
+
+A mod is a folder of game files (rules and art INI, MIX files, maps) read ahead of your installation; the
+installation is never changed. Each game has its own choice (a Yuri's Revenge mod is never read by Red Alert 2).
+
+- **The Mods screen**: the puzzle-piece button on the main menu (the Mac: the window's top left; iPhone/iPad: under
+  Keys). It lists the mods (one, or none, is chosen), the chosen mod's game mode and options, and the map packs (each
+  on or off). Add copies a mod or map pack in (a folder, `.zip` or `.rar`; the Files picker on iOS, an open panel on
+  the Mac); Apply starts the game again with the choice.
+- **Where they live**: `Mods/` and `MapPacks/` in `~/Library/Application Support/RA2Native` (Mac), in the app's
+  Documents (iOS, also shown in the Files app), or in the game folder. A `.zip` or `.rar` put there is unpacked into
+  a folder of its name at the next start (libarchive, `vendor/libarchive`). A map pack is loose map files; archives
+  and subfolders inside it are flattened.
+- **mod.ini** (optional, in the mod's folder): `[Mod]` `Name=`, `Description=`, `SkipStartup=yes` (no start-up
+  movies, as a mod launcher does), `Splash=<png>`, `Requires=Ares`; `[Renames]` file names the mod uses instead of the
+  game's (`RULESMD.INI=RULESMO.INI`, `EXPANDMD##.MIX=EXPANDMO##.MIX`); `[Sources]` the archive a file is taken from;
+  `[Strings]` string table labels set over the game's. Comments in `platform/sdl/mod_import.cpp` list them all.
+- **Game modes**: a mod that ships a CnCNet client's game modes (`Resources/ClientDefinitions.ini`, `INI/Map Code/`,
+  `INI/Game Options/`) or lists its own in mod.ini `[Game Modes]` gets a Game mode picker and its skirmish options on
+  the Mods screen. The mode's map code is merged into each skirmish or network map as the mod's launcher would
+  (`port/src/mod_game_mode.cpp`). A network game needs every player on the same mode and options.
+- **Mods that need Ares**: the Mods screen marks a mod made for Ares (`Requires=Ares`, or `Ares.dll`/`Syringe.exe` in
+  its folder) as "Needs Ares". Such a mod can't be chosen in the standard builds; see the next section.
+
+Tests: `--mod=<folder>` (or a name under `Mods/`), `RA2_NATIVE_MAP_PACKS=<folder>[:<folder>...]`,
+`RA2_NATIVE_GAME_MODE=`, `RA2_NATIVE_GAME_OPTIONS=`; `RA2_NATIVE_TEST_OPEN_MODS=1` opens the Mods screen at the first
+main menu.
+
+### Engine extensions (Ares)
+
+Some Yuri's Revenge mods need an engine extension, most often [Ares](https://github.com/lastowl/ra2yr-ares) (its port
+to this engine). An extension lives in its own repository and is built in by whoever builds the app:
+`./build.sh mac-one -DRA2_YR_EXTENSION=<its folder>`, or `-DRA2_WITH_ARES=ON` with it cloned at `../ra2yr-ares`.
+Such a build shows a per-mod Ares switch on the Mods screen. How an extension plugs in: [docs/extensions.md](docs/extensions.md).
+
+Ares is under a 4-clause BSD licence. Its advertising clause is generally held incompatible with this project's
+GPL-3.0, so a build with Ares in it can't be distributed: it isn't part of this repository or its releases, and you
+build it for your own use. Without an extension the game builds exactly as before.
+
 ## Checks
 
 ```
