@@ -1,0 +1,2319 @@
+/*******************************************************************************
+ *                                O P E N  T S
+ *******************************************************************************
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright 2025 Electronic Arts Inc.
+ * Copyright 2026 OpenTS contributors
+ *
+ * Contains material derived from Electronic Arts source code.
+ * Modified by OpenTS contributors, 2026.
+ * EA's GPLv3 Section 7 additional terms and supplemental warranty
+ * disclaimers apply; see LICENSE.md.
+ ******************************************************************************/
+
+/* $Header: /CounterStrike/INI.CPP 1     3/03/97 10:24a Joe_bostic $ */
+/***********************************************************************************************
+ ***              C O N F I D E N T I A L  ---  W E S T W O O D  S T U D I O S               ***
+ ***********************************************************************************************
+ *                                                                                             *
+ *                 Project Name : Command & Conquer                                            *
+ *                                                                                             *
+ *                    File Name : INI.CPP                                                      *
+ *                                                                                             *
+ *                   Programmer : Joe L. Bostic                                                *
+ *                                                                                             *
+ *                   Start Date : September 10, 1993                                           *
+ *                                                                                             *
+ *                  Last Update : November 2, 1996 [JLB]                                       *
+ *                                                                                             *
+ *---------------------------------------------------------------------------------------------*
+ * Functions:                                                                                  *
+ *   INIClass::Clear -- Clears out a section (or all sections) of the INI data.                *
+ *   INIClass::Entry_Count -- Fetches the number of entries in a specified section.            *
+ *   INIClass::Find_Entry -- Find specified entry within section.                              *
+ *   INIClass::Find_Section -- Find the specified section within the INI data.                 *
+ *   INIClass::Get_Bool -- Fetch a boolean value for the section and entry specified.          *
+ *   INIClass::Get_Entry -- Get the entry identifier name given ordinal number and section name*
+ *   INIClass::Get_Float -- Fetch a floating point number from the database.                   *
+ *   INIClass::Get_Hex -- Fetches integer [hex format] from the section and entry specified.   *
+ *   INIClass::Get_Int -- Fetch an integer entry from the specified section.                   *
+ *   INIClass::Get_PKey -- Fetch a key from the ini database.                                  *
+ *   INIClass::Get_String -- Fetch the value of a particular entry in a specified section.     *
+ *   INIClass::Get_TextBlock -- Fetch a block of normal text.                                  *
+ *   INIClass::Get_UUBlock -- Fetch an encoded block from the section specified.               *
+ *   INIClass::INISection::Find_Entry -- Finds a specified entry and returns pointer to it.    *
+ *   INIClass::Load -- Load INI data from the file specified.                                  *
+ *   INIClass::Load -- Load the INI data from the data stream (straw).                         *
+ *   INIClass::Put_Bool -- Store a boolean value into the INI database.                        *
+ *   INIClass::Put_Float -- Store a floating point number to the database.                     *
+ *   INIClass::Put_Hex -- Store an integer into the INI database, but use a hex format.        *
+ *   INIClass::Put_Int -- Stores a signed integer into the INI data base.                      *
+ *   INIClass::Put_PKey -- Stores the key to the INI database.                                 *
+ *   INIClass::Put_String -- Output a string to the section and entry specified.               *
+ *   INIClass::Put_TextBlock -- Stores a block of text into an INI section.                    *
+ *   INIClass::Put_UUBlock -- Store a binary encoded data block into the INI database.         *
+ *   INIClass::Save -- Save the ini data to the file specified.                                *
+ *   INIClass::Save -- Saves the INI data to a pipe stream.                                    *
+ *   INIClass::Section_Count -- Counts the number of sections in the INI data.                 *
+ *   INIClass::Strip_Comments -- Strips comments of the specified text line.                   *
+ *   INIClass::~INIClass -- Destructor for INI handler.                                        *
+ *   INIClass::Put_Rect -- Store a rectangle  into the INI database.                           *
+ *   INIClass::Get_Rect -- Retrieve a rectangle data from the database.                        *
+ *   INIClass::Put_Point -- Store a point value to the database.                               *
+ *   INIClass::Get_Point -- Fetch a point value from the INI database.                         *
+ *   INIClass::Put_Point -- Stores a 3D point to the database.                                 *
+ *   INIClass::Get_Point -- Fetch a 3D point from the database.                                *
+ *   INIClass::Get_Point -- Fetch a 2D point from the INI database.                            *
+ * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+
+#include "always.h"
+
+#include "ini.h"
+#include "stringtable.h"
+#include "widewstring.h"
+
+#include "b64pipe.h"
+#include "b64straw.h"
+#include "cstraw.h"
+#include "pk.h"
+#include "readline.h"
+#include "rect.h"
+#include "trim.h"
+#include "xpipe.h"
+#include "xstraw.h"
+#include "wstring.h"
+
+#include <cctype>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+/***********************************************************************************************
+ * INIClass::~INIClass -- Destructor for INI handler.                                          *
+ *                                                                                             *
+ *    This is the destructor for the INI class. It handles deleting all of the allocations     *
+ *    it might have done.                                                                      *
+ *                                                                                             *
+ * INPUT:   none                                                                               *
+ *                                                                                             *
+ * OUTPUT:  none                                                                               *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+INIClass::~INIClass(void)
+{
+	Clear();
+}
+
+
+/***********************************************************************************************
+ * INIClass::Clear -- Clears out a section (or all sections) of the INI data.                  *
+ *                                                                                             *
+ *    This routine is used to clear out the section specified. If no section is specified,     *
+ *    then the entire INI data is cleared out. Optionally, this routine can be used to clear   *
+ *    out just an individual entry in the specified section.                                   *
+ *                                                                                             *
+ * INPUT:   section  -- Pointer to the section to clear out [pass NULL to clear all].          *
+ *                                                                                             *
+ *          entry    -- Pointer to optional entry specifier. If this parameter is specified,   *
+ *                      then only this specific entry (if found) will be cleared. Otherwise,   *
+ *                      the entire section specified will be cleared.                          *
+ *                                                                                             *
+ * OUTPUT:  none                                                                               *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *   08/21/1996 JLB : Optionally clears section too.                                           *
+ *   11/02/1996 JLB : Updates the index list.                                                  *
+ *=============================================================================================*/
+bool INIClass::Clear(char const * section, char const * entry)
+{
+	if (section == NULL) {
+		SectionList.Delete();
+		SectionIndex.Clear();
+
+		while (TailComment != NULL) {
+			free(TailComment->Comment);
+			INIComment * next = TailComment->Next;
+			delete TailComment;
+			TailComment = next;
+		}
+
+	} else {
+		INISection * secptr = Find_Section(section);
+		if (secptr != NULL) {
+			if (entry != NULL) {
+				INIEntry * entptr = secptr->Find_Entry(entry);
+				if (entptr != NULL) {
+					/*
+					**	Remove the entry from the entry index list.
+					*/
+					secptr->EntryIndex.Remove_Index(entptr->Index_ID());
+
+					delete entptr;
+				}
+			} else {
+				/*
+				**	Remove this section index from the section index list.
+				*/
+				SectionIndex.Remove_Index(secptr->Index_ID());
+
+				delete secptr;
+			}
+		}
+	}
+
+	return(true);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Load -- Load INI data from the file specified.                                    *
+ *                                                                                             *
+ *    Use this routine to load the INI class with the data from the specified file.            *
+ *                                                                                             *
+ * INPUT:   file  -- Reference to the file that will be used to fill up this INI manager.      *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the file loaded successfully?                                            *
+ *                                                                                             *
+ * WARNINGS:   This routine allocates memory.                                                  *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+int INIClass::Load(FileClass & file, bool keepcomments)
+{
+	FileStraw fs(file);
+	return(Load(fs, keepcomments));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Load -- Load the INI data from the data stream (straw).                           *
+ *                                                                                             *
+ *    This will fetch data from the straw and build an INI database from it.                   *
+ *                                                                                             *
+ * INPUT:   straw -- The straw that the data will be provided from.                            *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the database loaded ok?                                                  *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/10/1996 JLB : Created.                                                                 *
+ *   09/29/1997 JLB : Handles the merging case.                                                *
+ *=============================================================================================*/
+int INIClass::Load(Straw & ffile, bool keepcomments)
+{
+	bool end_of_file = false;
+	char buffer[MAX_LINE_LENGTH];
+
+	INIComment * rootcomment = NULL;
+	INIComment * currentcomment = NULL;
+	INIComment * nextcomment = NULL;
+
+	/*
+	**	Determine if the INI database has preexisting entries. If it does,
+	**	then the slower merging method of loading is required.
+	*/
+	bool merge = false;
+	if (Section_Count() > 0) {
+		merge = true;
+		keepcomments = false;
+	}
+
+	CacheStraw file;
+	file.Get_From(ffile);
+
+	/*
+	**	Prescan until the first section is found.
+	*/
+	while (!end_of_file) {
+		Read_Line(file, buffer, sizeof(buffer), end_of_file);
+		if (end_of_file) {
+			if (keepcomments) {
+				TailComment = rootcomment;
+				return(true);
+			}
+
+			while (rootcomment != NULL) {
+				free(rootcomment->Comment);
+				INIComment * next = rootcomment->Next;
+				delete rootcomment;
+				rootcomment = next;
+			}
+			return(false);
+		}
+		if (Is_A_Section(buffer)) break;
+
+		if (keepcomments) {
+			nextcomment = new INIComment;
+			if (nextcomment == NULL) {
+				keepcomments = false;
+			}
+		}
+
+		if (keepcomments) {
+			if (currentcomment) {
+				currentcomment->Next = nextcomment;
+				currentcomment = nextcomment;
+			} else {
+				currentcomment = nextcomment;
+				rootcomment = nextcomment;
+			}
+			currentcomment->Comment = strdup(buffer);
+		}
+	}
+
+	if (merge) {
+
+		/*
+		**	Process a section. The buffer is prefilled with the section name line.
+		*/
+		while (!end_of_file) {
+
+			/*
+			**	Fetch the section name. Preserve it while the section's entries are
+			**	being parsed.
+			*/
+			char section[MAX_LINE_LENGTH];
+			section[0] = '\0';
+			strtrim(buffer);
+
+			if (buffer[0] == '[') {
+				char * ptr = strchr(buffer, ']');
+				if (ptr != NULL) *ptr = '\0';
+				strcpy(section, buffer + 1);
+			}
+
+			/*
+			**	Read in the entries of this section.
+			*/
+			while (!end_of_file) {
+
+				/*
+				**	If this line is the start of another section, then bail out
+				**	of the entry loop and let the outer section loop take
+				**	care of it.
+				*/
+				int len = Read_Line(file, buffer, sizeof(buffer), end_of_file);
+				if (Is_A_Section(buffer)) break;
+
+				/*
+				**	Determine if this line is a comment or blank line. Throw it out if it is.
+				*/
+				Strip_Comments(buffer);
+				if (len == 0 || buffer[0] == ';' || buffer[0] == '=') continue;
+
+				/*
+				**	The line isn't an obvious comment. Make sure that there is the "=" character
+				**	at an appropriate spot.
+				*/
+				char * divider = strchr(buffer, '=');
+				if (!divider) continue;
+
+				/*
+				**	Split the line into entry and value sections. Be sure to catch the
+				**	"=foobar" and "foobar=" cases. These lines are ignored.
+				*/
+				*divider++ = '\0';
+				strtrim(buffer);
+				if (!strlen(buffer)) continue;
+
+				strtrim(divider);
+				if (!strlen(divider)) continue;
+
+				if (Put_String(section, buffer, divider) == false) {
+					return(false);
+				}
+			}
+		}
+
+	} else {
+
+		while (TailComment != NULL) {
+			free(TailComment->Comment);
+			INIComment * next = TailComment->Next;
+			delete TailComment;
+			TailComment = next;
+		};
+
+		/*
+		**	Process a section. The buffer is prefilled with the section name line.
+		*/
+		while (!end_of_file) {
+
+			strtrim(buffer);
+			if (buffer[0] == '[') {
+				char * ptr = strchr(buffer, ']');
+				if (ptr != NULL) *ptr = '\0';
+			} else {
+				buffer[0] = '\0';
+				buffer[1] = '\0';
+			}
+
+			INISection * secptr = new INISection(strdup(buffer + 1), rootcomment);
+
+			if (secptr == NULL) {
+				while (rootcomment != NULL) {
+					free(rootcomment->Comment);
+					INIComment * next = rootcomment->Next;
+					delete rootcomment;
+					rootcomment = next;
+				};
+				currentcomment = NULL;
+
+				Clear();
+				return(false);
+			}
+
+			currentcomment = NULL;
+			rootcomment = NULL;
+
+			/*
+			**	Read in the entries of this section.
+			*/
+			while (!end_of_file) {
+
+				/*
+				**	If this line is the start of another section, then bail out
+				**	of the entry loop and let the outer section loop take
+				**	care of it.
+				*/
+				int len = Read_Line(file, buffer, sizeof(buffer), end_of_file);
+				if (end_of_file) break;
+				if (Is_A_Section(buffer)) break;
+
+				if (keepcomments) {
+					nextcomment = new INIComment;
+					if (nextcomment == NULL) {
+						keepcomments = false;
+					}
+				}
+
+				if (keepcomments) {
+					if (currentcomment) {
+						currentcomment->Next = nextcomment;
+						currentcomment = nextcomment;
+					} else {
+						currentcomment = nextcomment;
+						rootcomment = nextcomment;
+					}
+
+					currentcomment->Comment = strdup(buffer);
+				}
+
+				/*
+				**	Determine if this line is a comment or blank line. Throw it out if it is.
+				*/
+				int assign_col = 0;
+				int value_col = 0;
+				int comment_col = 0;
+				char *line_comment = NULL;
+
+				if (keepcomments) {
+					line_comment = Scan_Line_For_Columns(buffer, assign_col, value_col, comment_col);
+					if (line_comment != NULL) {
+						line_comment = strdup(line_comment);
+					}
+				}
+
+				Strip_Comments(buffer);
+				if (len == 0 || buffer[0] == ';' || buffer[0] == '=') {
+					free(line_comment);
+					continue;
+				}
+
+				/*
+				**	The line isn't an obvious comment. Make sure that there is the "=" character
+				**	at an appropriate spot.
+				*/
+				char * divider = strchr(buffer, '=');
+				if (!divider) {
+					free(line_comment);
+					continue;
+				}
+
+				/*
+				**	Split the line into entry and value sections. Be sure to catch the
+				**	"=foobar" and "foobar=" cases. These lines are ignored.
+				*/
+				*divider++ = '\0';
+				strtrim(buffer);
+				if (!strlen(buffer)) {
+					free(line_comment);
+					continue;
+				}
+
+				strtrim(divider);
+				if (!strlen(divider)) {
+					free(line_comment);
+					continue;
+				}
+
+				if (keepcomments && (currentcomment != NULL) && (currentcomment->Comment != NULL)) {
+					free(currentcomment->Comment);
+					currentcomment->Comment = NULL;
+				}
+
+				INIEntry * entryptr = new INIEntry(strdup(buffer), strdup(divider), rootcomment, line_comment, comment_col, assign_col, value_col);
+
+				if (entryptr == NULL) {
+					free(line_comment);
+					while (rootcomment != NULL) {
+						free(rootcomment->Comment);
+						INIComment * next = rootcomment->Next;
+						delete rootcomment;
+						rootcomment = next;
+					};
+					currentcomment = NULL;
+
+					delete secptr;
+					Clear();
+					return(false);
+				}
+
+				currentcomment = NULL;
+				rootcomment = NULL;
+
+				secptr->EntryIndex.Add_Index(entryptr->Index_ID(), entryptr);
+				secptr->EntryList.Add_Tail(entryptr);
+			}
+
+			/*
+			**	All the entries for this section have been parsed. If this section is blank, then
+			**	don't bother storing it.
+			*/
+			if (!keepcomments && secptr->EntryList.Is_Empty()) {
+				while (rootcomment != NULL) {
+					free(rootcomment->Comment);
+					INIComment * next = rootcomment->Next;
+					delete rootcomment;
+					rootcomment = next;
+				};
+				currentcomment = NULL;
+
+				delete secptr;
+			} else {
+				SectionIndex.Add_Index(secptr->Index_ID(), secptr);
+				SectionList.Add_Tail(secptr);
+			}
+		}
+	}
+
+	TailComment = rootcomment;
+
+	return(true);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Save -- Save the ini data to the file specified.                                  *
+ *                                                                                             *
+ *    Use this routine to save the ini data to the file specified. All existing data in the    *
+ *    file, if it was present, is replaced.                                                    *
+ *                                                                                             *
+ * INPUT:   file  -- Reference to the file to write the INI data to.                           *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the data written to the file?                                            *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+int INIClass::Save(FileClass & file) const
+{
+	FilePipe fp(file);
+	return(Save(fp));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Save -- Saves the INI data to a pipe stream.                                      *
+ *                                                                                             *
+ *    This routine will output the data of the INI file to a pipe stream.                      *
+ *                                                                                             *
+ * INPUT:   pipe  -- Reference to the pipe stream to pump the INI image to.                    *
+ *                                                                                             *
+ * OUTPUT:  Returns with the number of bytes output to the pipe.                               *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+int INIClass::Save(Pipe & pipe) const
+{
+	int total = 0;
+	char spacebuffer[MAX_LINE_LENGTH];
+
+	memset(spacebuffer, ' ', sizeof(spacebuffer));
+	spacebuffer[MAX_LINE_LENGTH - 1] = '\0';
+
+	INISection * secptr = SectionList.First();
+	while (secptr && secptr->Is_Valid()) {
+
+		if (total > 0 && secptr->PrefixComment == NULL) {
+			total += pipe.Put("\r\n", strlen("\r\n"));
+		}
+
+		INIComment * cmtptr = secptr->PrefixComment;
+		while (cmtptr != NULL) {
+			if (cmtptr->Comment != NULL) {
+				total += pipe.Put(cmtptr->Comment, strlen(cmtptr->Comment));
+				total += pipe.Put("\r\n", strlen("\r\n"));
+			}
+			cmtptr = cmtptr->Next;
+		}
+
+		/*
+		**	Output the section identifier.
+		*/
+		total += pipe.Put("[", 1);
+		total += pipe.Put(secptr->Section, strlen(secptr->Section));
+		total += pipe.Put("]", 1);
+		total += pipe.Put("\r\n", strlen("\r\n"));
+
+		/*
+		**	Output all the entries and values in this section.
+		*/
+		INIEntry * entryptr = secptr->EntryList.First();
+		while (entryptr && entryptr->Is_Valid()) {
+
+			INIComment * cmtptr = entryptr->PrefixComment;
+			while (cmtptr != NULL) {
+				if (cmtptr->Comment != NULL) {
+					total += pipe.Put(cmtptr->Comment, strlen(cmtptr->Comment));
+					total += pipe.Put("\r\n", strlen("\r\n"));
+				}
+				cmtptr = cmtptr->Next;
+			}
+
+			int entrylen = strlen(entryptr->Entry);
+			int valuelen = strlen(entryptr->Value);
+			int spacepad = entryptr->AssignColumn - (entrylen);
+			int totalspacepad = 0;
+			/// why half..
+			spacepad = MIN(MAX_LINE_LENGTH / 2, spacepad);
+
+			total += pipe.Put(entryptr->Entry, entrylen);
+			if (spacepad > 0) {
+				total += pipe.Put(spacebuffer, spacepad);
+				totalspacepad += spacepad;
+			}
+
+			total += pipe.Put("=", 1);
+
+			spacepad = entryptr->ValueColumn - (entrylen + totalspacepad + 1);
+			/// why half..
+			spacepad = MIN(MAX_LINE_LENGTH / 2, spacepad);
+
+			if (spacepad > 0) {
+				total += pipe.Put(spacebuffer, spacepad);
+				totalspacepad += spacepad;
+			}
+
+			total += pipe.Put(entryptr->Value, valuelen);
+
+			if (entryptr->LineComment != NULL) {
+				spacepad = entryptr->CommentColumn - (entrylen + valuelen + totalspacepad + 1);
+				/// why half..
+				spacepad = MIN(MAX_LINE_LENGTH / 2, spacepad);
+
+				if (spacepad > 0) {
+					total += pipe.Put(spacebuffer, spacepad);
+				}
+
+				total += pipe.Put(";", 1);
+				total += pipe.Put(entryptr->LineComment, strlen(entryptr->LineComment));
+			}
+
+			/*
+			**	After the last entry in this section, output an extra
+			**	blank line for readability purposes.
+			*/
+			total += pipe.Put("\r\n", strlen("\r\n"));
+
+			entryptr = entryptr->Next();
+		}
+
+		secptr = secptr->Next();
+	}
+
+	INIComment * cmtptr = TailComment;
+	while (cmtptr != NULL) {
+		if (cmtptr->Comment != NULL) {
+			total += pipe.Put(cmtptr->Comment, strlen(cmtptr->Comment));
+			total += pipe.Put("\r\n", strlen("\r\n"));
+		}
+		cmtptr = cmtptr->Next;
+	}
+
+	total += pipe.End();
+
+	return(total);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Find_Section -- Find the specified section within the INI data.                   *
+ *                                                                                             *
+ *    This routine will scan through the INI data looking for the section specified. If the    *
+ *    section could be found, then a pointer to the section control data is returned.          *
+ *                                                                                             *
+ * INPUT:   section  -- The name of the section to search for. Don't enclose the name in       *
+ *                      brackets. Case is NOT sensitive in the search.                         *
+ *                                                                                             *
+ * OUTPUT:  Returns with a pointer to the INI section control structure if the section was     *
+ *          found. Otherwise, NULL is returned.                                                *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *   11/02/1996 JLB : Uses index manager.                                                      *
+ *=============================================================================================*/
+INIClass::INISection * INIClass::Find_Section(char const * section) const
+{
+	if (section != NULL) {
+		long crc = CRCEngine()(section, strlen(section)); // RA2: Find_Section at 0x50C9B0 matches only so
+
+		if (SectionIndex.Is_Present(crc)) {
+			return(SectionIndex[crc]);
+		}
+	}
+	return(NULL);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Section_Count -- Counts the number of sections in the INI data.                   *
+ *                                                                                             *
+ *    This routine will scan through all the sections in the INI data and return a count       *
+ *    of the number it found.                                                                  *
+ *                                                                                             *
+ * INPUT:   none                                                                               *
+ *                                                                                             *
+ * OUTPUT:  Returns with the number of sections recorded in the INI data.                      *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *   11/02/1996 JLB : Uses index manager.                                                      *
+ *=============================================================================================*/
+int INIClass::Section_Count(void) const
+{
+	return(SectionIndex.Count());
+}
+
+
+/***********************************************************************************************
+ * INIClass::Entry_Count -- Fetches the number of entries in a specified section.              *
+ *                                                                                             *
+ *    This routine will examine the section specified and return with the number of entries    *
+ *    associated with it.                                                                      *
+ *                                                                                             *
+ * INPUT:   section  -- Pointer to the section that will be examined.                          *
+ *                                                                                             *
+ * OUTPUT:  Returns with the number entries in the specified section.                          *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *   11/02/1996 JLB : Uses index manager.                                                      *
+ *=============================================================================================*/
+int INIClass::Entry_Count(char const * section) const
+{
+	INISection * secptr = Find_Section(section);
+	if (secptr != NULL) {
+		return(secptr->EntryIndex.Count());
+	}
+	return(0);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+int INIClass::Entry_Count(Wstring const & section) const
+{
+	return(Entry_Count(section.text()));
+}
+
+
+
+
+
+/***********************************************************************************************
+ * INIClass::Find_Entry -- Find specified entry within section.                                *
+ *                                                                                             *
+ *    This support routine will find the specified entry in the specified section. If found,   *
+ *    a pointer to the entry control structure will be returned.                               *
+ *                                                                                             *
+ * INPUT:   section  -- Pointer to the section name to search under.                           *
+ *                                                                                             *
+ *          entry    -- Pointer to the entry name to search for.                               *
+ *                                                                                             *
+ * OUTPUT:  If the entry was found, then a pointer to the entry control structure will be      *
+ *          returned. Otherwise, NULL will be returned.                                        *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+INIClass::INIEntry * INIClass::Find_Entry(char const * section, char const * entry) const
+{
+	INISection * secptr = Find_Section(section);
+	if (secptr != NULL) {
+		return(secptr->Find_Entry(entry));
+	}
+	return(NULL);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Entry -- Get the entry identifier name given ordinal number and section name. *
+ *                                                                                             *
+ *    This will return the identifier name for the entry under the section specified. The      *
+ *    ordinal number specified is used to determine which entry to retrieve. The entry         *
+ *    identifier is the text that appears to the left of the "=" character.                    *
+ *                                                                                             *
+ * INPUT:   section  -- The section to use.                                                    *
+ *                                                                                             *
+ *          index    -- The ordinal number to use when fetching an entry name.                 *
+ *                                                                                             *
+ * OUTPUT:  Returns with a pointer to the entry name.                                          *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+char const * INIClass::Get_Entry(char const * section, int index) const
+{
+	INISection * secptr = Find_Section(section);
+
+	if (secptr != NULL && index < secptr->EntryIndex.Count()) {
+		INIEntry * entryptr = secptr->EntryList.First();
+
+		while (entryptr != NULL && entryptr->Is_Valid()) {
+			if (index == 0) return(entryptr->Entry);
+			index--;
+			entryptr = entryptr->Next();
+		}
+	}
+	return(NULL);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+Wstring INIClass::Get_Entry(Wstring const & section, int index) const
+{
+	return Wstring(Get_Entry(section.text(), index));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_UUBlock -- Store a binary encoded data block into the INI database.           *
+ *                                                                                             *
+ *    Use this routine to store an arbitrary length binary block of data into the INI database.*
+ *    This routine will covert the data into displayable form and then break it into lines     *
+ *    that are stored in sequence to the section. A section used to store data in this         *
+ *    fashion can not be used for any other entries.                                           *
+ *                                                                                             *
+ * INPUT:   section  -- The section identifier to place the data into.                         *
+ *                                                                                             *
+ *          block    -- Pointer to the block of binary data to store.                          *
+ *                                                                                             *
+ *          len      -- The length of the binary data.                                         *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the data stored to the database?                                         *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/03/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_UUBlock(char const * section, void const * block, int len)
+{
+	if (section == NULL || block == NULL || len < 1) return(false);
+
+	Clear(section);
+
+	BufferStraw straw(block, len);
+	Base64Straw bstraw(Base64Straw::ENCODE);
+	bstraw.Get_From(straw);
+
+	int counter = 1;
+
+	for (;;) {
+		char buffer[71];
+		char sbuffer[32];
+
+		int length = bstraw.Get(buffer, sizeof(buffer)-1);
+		buffer[length] = '\0';
+		if (length == 0) break;
+
+		sprintf(sbuffer, "%d", counter);
+		Put_String(section, sbuffer, buffer);
+		counter++;
+	}
+	return(true);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_UUBlock -- Fetch an encoded block from the section specified.                 *
+ *                                                                                             *
+ *    This routine will take all the entries in the specified section and decompose them into  *
+ *    a binary block of data that will be stored into the buffer specified. By using this      *
+ *    routine [and the Put_UUBLock counterpart], arbitrary blocks of binary data may be        *
+ *    stored in the INI file. A section processed by this routine can contain no other         *
+ *    entries than those put there by a previous call to Put_UUBlock.                          *
+ *                                                                                             *
+ * INPUT:   section  -- The section name to process.                                           *
+ *                                                                                             *
+ *          block    -- Pointer to the buffer that will hold the retrieved data.               *
+ *                                                                                             *
+ *          len      -- The length of the buffer. The retrieved data will not fill past this   *
+ *                      limit.                                                                 *
+ *                                                                                             *
+ * OUTPUT:  Returns with the number of bytes decoded into the buffer specified.                *
+ *                                                                                             *
+ * WARNINGS:   If the number of bytes retrieved exactly matches the length of the buffer       *
+ *             specified, then you might have a condition of buffer "overflow".                *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+int INIClass::Get_UUBlock(char const * section, void * block, int len) const
+{
+	if (section == NULL) return(0);
+
+	Base64Pipe b64pipe(Base64Pipe::DECODE);
+	BufferPipe bpipe(block, len);
+
+	b64pipe.Put_To(&bpipe);
+
+	int total = 0;
+	int counter = Entry_Count(section);
+	for (int index = 0; index < counter; index++) {
+		char buffer[128];
+
+		int length = Get_String(section, Get_Entry(section, index), "=", buffer, sizeof(buffer));
+		int outcount = b64pipe.Put(buffer, length);
+		total += outcount;
+	}
+	total += b64pipe.End();
+	return(total);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_TextBlock -- Stores a block of text into an INI section.                      *
+ *                                                                                             *
+ *    This routine will take an arbitrarily long block of text and store it into the INI       *
+ *    database. The text is broken up into lines and each line is then stored as a numbered    *
+ *    entry in the specified section. A section used to store text in this way can not be used *
+ *    to hold any other entries. The text is presumed to contain space characters scattered    *
+ *    throughout it and that one space between words and sentences is natural.                 *
+ *                                                                                             *
+ * INPUT:   section  -- The section to place the text block into.                              *
+ *                                                                                             *
+ *          text     -- Pointer to a null terminated text string that holds the block of       *
+ *                      text. The length can be arbitrary.                                     *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the text block placed into the database?                                 *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/03/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_TextBlock(char const * section, char const * text)
+{
+	if (section == NULL) return(false);
+
+	Clear(section);
+
+	int index = 1;
+	while (text != NULL && *text != '\0') {
+
+		char buffer[128];
+
+		strncpy(buffer, text, 75);
+		buffer[75] = '\0';
+
+		char b[32];
+		sprintf(b, "%d", index);
+
+		int count = strlen(buffer);
+		if (count > 0) {
+			if (count >= 75) {
+				while (count) {
+					char c = buffer[count];
+					if (c != 0 && (unsigned char)c <= ' ') break; // RA2: Put_TextBlock at 0x50D310 matches only so
+					count--;
+				}
+
+				if (count == 0) {
+					break;
+				} else {
+					buffer[count] = '\0';
+				}
+			}
+
+			strtrim(buffer);
+			Put_String(section, b, buffer);
+			index++;
+			text = ((char  *)text) + count;
+		} else {
+			break;
+		}
+	}
+	return(true);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_TextBlock -- Fetch a block of normal text.                                    *
+ *                                                                                             *
+ *    This will take all entries in the specified section and format them into a block of      *
+ *    normalized text. That is, text with single spaces between each concatenated line. All    *
+ *    entries in the specified section are processed by this routine. Use Put_TextBlock to     *
+ *    build the entries in the section.                                                        *
+ *                                                                                             *
+ * INPUT:   section  -- The section name to process.                                           *
+ *                                                                                             *
+ *          buffer   -- Pointer to the buffer that will hold the complete text.                *
+ *                                                                                             *
+ *          len      -- The length of the buffer specified. The text will, at most, fill this  *
+ *                      buffer with the last character being forced to null.                   *
+ *                                                                                             *
+ * OUTPUT:  Returns with the number of characters placed into the buffer. The trailing null    *
+ *          is not counted.                                                                    *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+int INIClass::Get_TextBlock(char const * section, char * buffer, int len) const
+{
+	if (len <= 0) return(0);
+
+	buffer[0] = '\0';
+	if (len <= 1) return(0);
+
+	int elen = Entry_Count(section);
+	int total = 0;
+	for (int index = 0; index < elen; index++) {
+		if (index > 0) {
+			*buffer++ = ' ';
+			len--;
+			total++;
+		}
+
+		Get_String(section, Get_Entry(section, index), "", buffer, len);
+
+		int partial = strlen(buffer);
+		total += partial;
+		buffer += partial;
+		len -= partial;
+		if (len <= 1) break;
+	}
+	return(total);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_Int -- Stores a signed integer into the INI data base.                        *
+ *                                                                                             *
+ *    Use this routine to store an integer value into the section and entry specified.         *
+ *                                                                                             *
+ * INPUT:   section  -- The identifier for the section that the entry will be placed in.       *
+ *                                                                                             *
+ *          entry    -- The entry identifier used for the integer number.                      *
+ *                                                                                             *
+ *          number   -- The integer number to store in the database.                           *
+ *                                                                                             *
+ *          format   -- The format to store the integer. The format is generally only a        *
+ *                      cosmetic affect. The Get_Int operation will interpret the value the    *
+ *                      same regardless of what format was used to store the integer.          *
+ *                                                                                             *
+ *                      0  : plain decimal digit                                               *
+ *                      1  : hexadecimal digit (trailing "h")                                  *
+ *                      2  : hexadecimal digit (leading "$")                                   *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the number stored?                                                       *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/03/1996 JLB : Created.                                                                 *
+ *   07/10/1996 JLB : Handles multiple integer formats.                                        *
+ *=============================================================================================*/
+bool INIClass::Put_Int(char const * section, char const * entry, int number, int format)
+{
+	char buffer[MAX_LINE_LENGTH];
+
+	switch (format) {
+		default:
+		case 0:
+			sprintf(buffer, "%d", number);
+			break;
+
+		case 1:
+			sprintf(buffer, "%Xh", number);
+			break;
+
+		case 2:
+			sprintf(buffer, "$%X", number);
+			break;
+	}
+	return(Put_String(section, entry, buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_Int(Wstring const & section, Wstring const & entry, int number, int format)
+{
+	char buffer[MAX_LINE_LENGTH];
+	char * entrystr = entry.text();
+	char * sectionstr = section.text();
+
+	switch (format) {
+		default:
+		case 0:
+			sprintf(buffer, "%d", number);
+			break;
+
+		case 1:
+			sprintf(buffer, "%Xh", number);
+			break;
+
+		case 2:
+			sprintf(buffer, "$%X", number);
+			break;
+	}
+	return(Put_String(sectionstr, entrystr, buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Int -- Fetch an integer entry from the specified section.                     *
+ *                                                                                             *
+ *    This routine will fetch an integer value from the entry and section specified. If no     *
+ *    entry could be found, then the default value will be returned instead.                   *
+ *                                                                                             *
+ * INPUT:   section  -- The section name to search under.                                      *
+ *                                                                                             *
+ *          entry    -- The entry name to search for.                                          *
+ *                                                                                             *
+ *          defvalue -- The default value to use if the specified entry could not be found.    *
+ *                                                                                             *
+ * OUTPUT:  Returns with the integer value specified in the INI database or else returns the   *
+ *          default value.                                                                     *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *   07/10/1996 JLB : Handles multiple integer formats.                                        *
+ *=============================================================================================*/
+int INIClass::Get_Int(char const * section, char const * entry, int defvalue) const
+{
+	if (section == NULL || entry == NULL) return(defvalue);
+
+	INIEntry * entryptr = Find_Entry(section, entry);
+	if (entryptr != NULL && entryptr->Value != NULL) {
+		if (*entryptr->Value == '$') {
+			sscanf(entryptr->Value, "$%x", &defvalue);
+		} else {
+			if (tolower(entryptr->Value[strlen(entryptr->Value)-1]) == 'h') {
+				sscanf(entryptr->Value, "%xh", &defvalue);
+			} else {
+				defvalue = atoi(entryptr->Value);
+			}
+		}
+	}
+	return(defvalue);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+int INIClass::Get_Int(Wstring const & section, Wstring const & entry, int defvalue) const
+{
+	return(Get_Int(section.text(), entry.text(), defvalue));
+}
+
+
+/// <summary>
+/// Fetches a class identifier from the specified section.
+/// This routine will fetch the printable form of a class identifier from the entry and
+/// section specified and convert it back into binary form. If the entry is missing or the
+/// text is not a legal identifier, then the default value is returned instead.
+/// </summary>
+/// <param name="section">The section name to search under.</param>
+/// <param name="entry">The entry name to search for.</param>
+/// <param name="defvalue">The default identifier to use if the entry could not be found.</param>
+/// <returns>Returns with the class identifier specified in the INI database or else returns
+/// the default value.</returns>
+CLSID const INIClass::Get_CLSID(char const * section, char const * entry, CLSID defvalue) const
+{
+	char buffer[128];
+
+	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+		wchar_t olestr[128];
+		MultiByteToWideChar(CP_ACP, MB_PRECOMPOSED, buffer, -1, olestr, sizeof(olestr) / sizeof(olestr[0])); // RA2: Get_CLSID at 0x50DA00 matches only so
+		CLSID clsid;
+		if (SUCCEEDED(CLSIDFromString(olestr, &clsid))) {
+			return(clsid);
+		}
+	}
+	return(defvalue);
+}
+
+
+/// <summary>
+/// Stores a class identifier into the INI database.
+/// This routine will convert the identifier into its printable brace and hyphen form before
+/// storing it, so that the resulting entry stays readable and can be edited by hand.
+/// </summary>
+/// <param name="section">The identifier for the section that the entry will be placed in.</param>
+/// <param name="entry">The entry identifier to tag to the class identifier specified.</param>
+/// <param name="value">The class identifier to store.</param>
+/// <returns>bool; Was the class identifier placed into the INI database?</returns>
+bool INIClass::Put_CLSID(char const * section, char const * entry, CLSID const & value)
+{
+	char buffer[128];
+	LPOLESTR olestr = NULL;
+
+	StringFromCLSID(value, &olestr);
+	if (WideCharToMultiByte(CP_ACP, 0, olestr, -1, buffer, sizeof(buffer), NULL, NULL) == 0) {
+		GetLastError();
+	}
+	SysFreeString(olestr);
+	return(Put_String(section, entry, buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_Rect -- Store a rectangle  into the INI database.                             *
+ *                                                                                             *
+ *    This routine will store the four values that constitute the specified rectangle into     *
+ *    the database under the section and entry specified.                                      *
+ *                                                                                             *
+ * INPUT:   section  -- Name of the section to place the entry under.                          *
+ *                                                                                             *
+ *          entry    -- Name of the entry that the rectangle data will be stored to.           *
+ *                                                                                             *
+ *          value    -- The rectangle value to store.                                          *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the rectangle data written to the database?                              *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   09/19/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_Rect(char const * section, char const * entry, Rect const & value)
+{
+	char buffer[64];
+
+	sprintf(buffer, "%d,%d,%d,%d", value.X, value.Y, value.Width, value.Height);
+	return(Put_String(section, entry, buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_Rect(Wstring const & section, Wstring const & entry, Rect const & value)
+{
+	char buffer[64];
+	char * entrystr = entry.text();
+	char * sectionstr = section.text();
+
+	sprintf(buffer, "%d,%d,%d,%d", value.X, value.Y, value.Width, value.Height);
+	return(Put_String(sectionstr, entrystr, buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Rect -- Retrieve a rectangle data from the database.                          *
+ *                                                                                             *
+ *    This routine will retrieve the rectangle data from the database at the section and entry *
+ *    specified.                                                                               *
+ *                                                                                             *
+ * INPUT:   section  -- The name of the section that the entry will be scanned for.            *
+ *                                                                                             *
+ *          entry    -- The entry that the rectangle data will be lifted from.                 *
+ *                                                                                             *
+ *          defvalue -- The rectangle value to return if the specified section and entry could *
+ *                      not be found.                                                          *
+ *                                                                                             *
+ * OUTPUT:  Returns with the rectangle data from the database or the default value if not      *
+ *          found.                                                                             *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   09/19/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+Rect const INIClass::Get_Rect(char const * section, char const * entry, Rect const & defvalue) const
+{
+	char buffer[64];
+
+	if (Get_String(section, entry, "0,0,0,0", buffer, sizeof(buffer))) {
+		Rect retval = defvalue;
+		sscanf(buffer, "%d,%d,%d,%d", &retval.X, &retval.Y, &retval.Width, &retval.Height);
+		return(retval);
+	}
+	return(defvalue);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+Rect const INIClass::Get_Rect(Wstring const & section, Wstring const & entry, Rect const & defvalue) const
+{
+	return(Get_Rect(section.text(), entry.text(), defvalue));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_Hex -- Store an integer into the INI database, but use a hex format.          *
+ *                                                                                             *
+ *    This routine is similar to the Put_Int routine, but the number is stored as a hexadecimal*
+ *    number.                                                                                  *
+ *                                                                                             *
+ * INPUT:   section  -- The identifier for the section that the entry will be placed in.       *
+ *                                                                                             *
+ *          entry    -- The entry identifier to tag to the integer number specified.           *
+ *                                                                                             *
+ *          number   -- The number to assign the the specified entry and placed in the         *
+ *                      specified section.                                                     *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the number placed into the INI database?                                 *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/03/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_Hex(char const * section, char const * entry, int number)
+{
+	char buffer[MAX_LINE_LENGTH];
+
+	sprintf(buffer, "%X", number);
+	return(Put_String(section, entry, buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_Hex(Wstring const & section, Wstring const & entry, int number)
+{
+	char buffer[MAX_LINE_LENGTH];
+	char * entrystr = entry.text();
+	char * sectionstr = section.text();
+
+	sprintf(buffer, "%X", number);
+	return(Put_String(sectionstr, entrystr, buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Hex -- Fetches integer [hex format] from the section and entry specified.     *
+ *                                                                                             *
+ *    This routine will search under the section specified, looking for a matching entry. The  *
+ *    value is interpreted as a hexadecimal number and then returned. If no entry could be     *
+ *    found, then the default value is returned instead.                                       *
+ *                                                                                             *
+ * INPUT:   section  -- The section identifier to search under.                                *
+ *                                                                                             *
+ *          entry    -- The entry identifier to search for.                                    *
+ *                                                                                             *
+ *          defvalue -- The default value to use if the entry could not be located.            *
+ *                                                                                             *
+ * OUTPUT:  Returns with the integer value from the specified section and entry. If no entry   *
+ *          could be found, then the default value will be returned instead.                   *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+int INIClass::Get_Hex(char const * section, char const * entry, int defvalue) const
+{
+	if (section == NULL || entry == NULL) return(defvalue);
+
+	INIEntry * entryptr = Find_Entry(section, entry);
+	if (entryptr != NULL && entryptr->Value != NULL) {
+		sscanf(entryptr->Value, "%x", &defvalue);
+	}
+	return(defvalue);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Float -- Fetch a floating point number from the database.                     *
+ *                                                                                             *
+ *    This routine will retrieve a floating point number from the database.                    *
+ *                                                                                             *
+ * INPUT:   section  -- The section name to find the entry under.                              *
+ *                                                                                             *
+ *          entry    -- The entry name to fetch the float value from.                          *
+ *                                                                                             *
+ *          defvalue -- Return value to use if the section and entry could not be found.       *
+ *                                                                                             *
+ * OUTPUT:  Returns with the float value from the section and entry specified. If not found,   *
+ *          then the default value is returned.                                                *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   05/31/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+double INIClass::Get_Float(char const * section, char const * entry, double defvalue) const
+{
+	if (section == NULL || entry == NULL) return(defvalue);
+
+	INIEntry * entryptr = Find_Entry(section, entry);
+	if (entryptr != NULL && entryptr->Value != NULL) {
+		float val;
+		sscanf(entryptr->Value, "%f", &val);
+		defvalue = val;
+		if (strchr(entryptr->Value, '%%') != NULL) {
+			defvalue /= 100.0;
+		}
+	}
+	return(defvalue);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_Float -- Store a floating point number to the database.                       *
+ *                                                                                             *
+ *    This routine will store a flaoting point number to the section and entry of the          *
+ *    database.                                                                                *
+ *                                                                                             *
+ * INPUT:   section  -- The section to store the entry under.                                  *
+ *                                                                                             *
+ *          entry    -- The entry to store the floating point number to.                       *
+ *                                                                                             *
+ *          number   -- The floating point number to store.                                    *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the floating point number stored without error?                          *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   05/31/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_Float(char const * section, char const * entry, double number)
+{
+	char buffer[MAX_LINE_LENGTH];
+
+	sprintf(buffer, "%f", (float)number);
+	return(Put_String(section, entry, buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_Float(Wstring const & section, Wstring const & entry, double number)
+{
+	char buffer[MAX_LINE_LENGTH];
+	char * entrystr = entry.text();
+	char * sectionstr = section.text();
+
+	sprintf(buffer, "%f", (double)(float)number);
+	return(Put_String(sectionstr, entrystr, buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_String -- Output a string to the section and entry specified.                 *
+ *                                                                                             *
+ *    This routine will put an arbitrary string to the section and entry specified. Any        *
+ *    previous matching entry will be replaced.                                                *
+ *                                                                                             *
+ * INPUT:   section  -- The section identifier to place the string under.                      *
+ *                                                                                             *
+ *          entry    -- The entry identifier to identify this string [placed under the section]*
+ *                                                                                             *
+ *          string   -- Pointer to the string to assign to this entry.                         *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the entry assigned without error?                                        *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *   11/02/1996 JLB : Uses index handler.                                                      *
+ *=============================================================================================*/
+bool INIClass::Put_String(char const * section, char const * entry, char const * string)
+{
+	if (section == NULL || entry == NULL) return(false);
+
+	INISection * secptr = Find_Section(section);
+
+	if (secptr == NULL) {
+		secptr = new INISection(strdup(section));
+		if (secptr == NULL) return(false);
+		SectionList.Add_Tail(secptr);
+		SectionIndex.Add_Index(secptr->Index_ID(), secptr);
+	}
+
+	INIComment * cmtptr = NULL;
+	char * line_comment = NULL;
+	int comment_col = 0;
+	int assign_col = 0;
+	int value_col = 0;
+	INIEntry * entryptr = secptr->Find_Entry(entry);
+	if (entryptr != NULL) {
+		cmtptr = entryptr->PrefixComment;
+		line_comment = entryptr->LineComment;
+		comment_col = entryptr->CommentColumn;
+		assign_col = entryptr->AssignColumn;
+		value_col = entryptr->ValueColumn;
+		entryptr->PrefixComment = NULL;
+		entryptr->LineComment = NULL;
+
+		secptr->EntryIndex.Remove_Index(entryptr->Index_ID());
+		delete entryptr;
+	}
+
+	if (string != NULL && strlen(string) > 0) {
+		entryptr = new INIEntry(strdup(entry), strdup(string), cmtptr, line_comment, comment_col, assign_col, value_col);
+
+		if (entryptr == NULL) {
+			free(line_comment);
+
+			while (cmtptr != NULL) {
+				free(cmtptr->Comment);
+				INIComment * next = cmtptr->Next;
+				delete cmtptr;
+				cmtptr = next;
+			}
+
+			return(false);
+		}
+		secptr->EntryList.Add_Tail(entryptr);
+		secptr->EntryIndex.Add_Index(entryptr->Index_ID(), entryptr);
+	}
+	return(true);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_String(Wstring const & section, Wstring const & entry, Wstring const & string)
+{
+	return(Put_String(section.text(), entry.text(), string.text()));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_String -- Fetch the value of a particular entry in a specified section.       *
+ *                                                                                             *
+ *    This will retrieve the entire text to the right of the "=" character. The text is        *
+ *    found by finding a matching entry in the section specified. If no matching entry could   *
+ *    be found, then the default value will be stored in the output string buffer.             *
+ *                                                                                             *
+ * INPUT:   section  -- Pointer to the section name to search under.                           *
+ *                                                                                             *
+ *          entry    -- The entry identifier to search for.                                    *
+ *                                                                                             *
+ *          defvalue -- If no entry could be found, then this text will be returned.           *
+ *                                                                                             *
+ *          buffer   -- Output buffer to store the retrieved string into.                      *
+ *                                                                                             *
+ *          size     -- The size of the output buffer. The maximum string length that could    *
+ *                      be retrieved will be one less than this length. This is due to the     *
+ *                      forced trailing zero added to the end of the string.                   *
+ *                                                                                             *
+ * OUTPUT:  Returns with the length of the string retrieved.                                   *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+int INIClass::Get_String(char const * section, char const * entry, char const * defvalue, char * buffer, int size) const
+{
+	if (buffer == NULL || size < 2 || section == NULL || entry == NULL) return(0);
+
+	INIEntry * entryptr = Find_Entry(section, entry);
+	if (entryptr != NULL && entryptr->Value != NULL) {
+		defvalue = entryptr->Value;
+	}
+
+	if (defvalue == NULL) {
+		buffer[0] = '\0';
+		return(0);
+	} else {
+		strncpy(buffer, defvalue, size);
+		buffer[size-1] = '\0';
+		strtrim(buffer);
+		return(strlen(buffer));
+	}
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+int INIClass::Get_String(Wstring const & section, Wstring const & entry, Wstring const & defvalue, Wstring & result) const
+{
+	char buffer[1024];
+	int count = Get_String(section.text(), entry.text(), defvalue.text(), buffer, sizeof(buffer) - 1);
+	result = buffer;
+	return(count);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_UnicodeString(char const * section, char const * entry, wchar_t const * string) // RA2: YR's, at 0x50ECF0
+{
+	bool result;
+
+	result = false;
+	if (string != NULL) {
+		int size = wcslen(string) * 8;
+		char * buffer = new char[size + 1];
+		if (buffer != NULL) {
+			char * ptr = buffer;
+			*ptr = 0;
+			while (*string != 0) {
+				itoa(*string, ptr, 16);
+				strcat(ptr, ",");
+				ptr = buffer + strlen(buffer);
+				string++;
+			}
+			result = Put_String(section, entry, buffer);
+			delete buffer;
+		}
+	}
+	return(result);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_UnicodeString(Wstring const & section, Wstring const & entry, WideWstring const & string) // RA2: YR's, at 0x50EDC0
+{
+	return(Put_UnicodeString(section.text(), entry.text(), string.text()));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+int INIClass::Get_UnicodeString(char const * section, char const * entry, wchar_t const * defvalue, wchar_t * buffer, int size) const // RA2: YR's, at 0x50EDF0
+{
+	char text[20480];
+	int length = Get_String(section, entry, NULL, text, sizeof(text));
+	if (length == 0) {
+		wcsncpy(buffer, defvalue, size);
+		return(wcslen(buffer));
+	}
+
+	char * token = strtok(text, ",");
+	wchar_t * out = buffer;
+	while (token != NULL && size != 0) {
+		unsigned int code;
+		sscanf(token, "%x", &code);
+		*out++ = (wchar_t)code;
+		token = strtok(NULL, ",");
+		--size;
+	}
+	*out = L'\0';
+	return(wcslen(buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+int INIClass::ReadStringtableEntry(char const * section, char const * entry, wchar_t * buffer, int size) const // RA2: YR's, at 0x50F010
+{
+	char text[1024];
+	Get_String(section, entry, NULL, text, sizeof(text));
+	wcsncpy(buffer, StringTable::LoadString(text, NULL, "D:\\Ra2\\Ini.CPP", 1827), size); // RA2: RA2's file and line (YR's were ra2mdpost, 1858)
+	buffer[size - 1] = L'\0';
+	return(wcslen(buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+int INIClass::ReadStringtableEntry(char const * section, char const * entry, wchar_t * buffer, char const * deflabel, int size) const // RA2: YR's, at 0x50F1B0
+{
+	char text[1024];
+	Get_String(section, entry, NULL, text, sizeof(text));
+	if (strlen(text) == 0) {
+		wcsncpy(buffer, StringTable::LoadString(deflabel, NULL, "D:\\Ra2\\Ini.CPP", 1841), size);
+	} else {
+		wcsncpy(buffer, StringTable::LoadString(text, NULL, "D:\\Ra2\\Ini.CPP", 1843), size);
+	}
+	buffer[size - 1] = L'\0';
+	return(wcslen(buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_Bool -- Store a boolean value into the INI database.                          *
+ *                                                                                             *
+ *    Use this routine to place a boolean value into the INI database. The boolean value will  *
+ *    be stored as "yes" or "no".                                                              *
+ *                                                                                             *
+ * INPUT:   section  -- The section to place the entry and boolean value into.                 *
+ *                                                                                             *
+ *          entry    -- The entry identifier to tag to the boolean value.                      *
+ *                                                                                             *
+ *          value    -- The boolean value to place into the database.                          *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the boolean value placed into the database?                              *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/03/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_Bool(char const * section, char const * entry, bool value)
+{
+	if (value) {
+		return(Put_String(section, entry, "yes"));
+	} else {
+		return(Put_String(section, entry, "no"));
+	}
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_Bool(Wstring const & section, Wstring const & entry, bool value)
+{
+	char * entrystr = entry.text();
+	char * sectionstr = section.text();
+
+	if (value) {
+		return(Put_String(sectionstr, entrystr, "yes"));
+	} else {
+		return(Put_String(sectionstr, entrystr, "no"));
+	}
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Bool -- Fetch a boolean value for the section and entry specified.            *
+ *                                                                                             *
+ *    This routine will search under the section specified, looking for a matching entry. If   *
+ *    one is found, the value is interpreted as a boolean value and then returned. In the case *
+ *    of no matching entry, the default value will be returned instead. The boolean value      *
+ *    is interpreted using the standard boolean conventions. e.g., "Yes", "Y", "1", "True",    *
+ *    "T" are all consider to be a TRUE boolean value.                                         *
+ *                                                                                             *
+ * INPUT:   section  -- The section to search under.                                           *
+ *                                                                                             *
+ *          entry    -- The entry to search for.                                               *
+ *                                                                                             *
+ *          defvalue -- The default value to use if no matching entry could be located.        *
+ *                                                                                             *
+ * OUTPUT:  Returns with the boolean value of the specified section and entry. If no match     *
+ *          then the default boolean value is returned.                                        *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/02/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Get_Bool(char const * section, char const * entry, bool defvalue) const
+{
+	if (section == NULL || entry == NULL) return(defvalue);
+
+	INIEntry * entryptr = Find_Entry(section, entry);
+	if (entryptr != NULL && entryptr->Value != NULL) {
+		switch (toupper(*entryptr->Value)) {
+			case 'Y':
+			case 'T':
+			case '1':
+				return(true);
+
+			case 'N':
+			case 'F':
+			case '0':
+				return(false);
+		}
+	}
+	return(defvalue);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_Point -- Store a point value to the database.                                 *
+ *                                                                                             *
+ *    This routine will store the point value to the INI database under the section and entry  *
+ *    specified.                                                                               *
+ *                                                                                             *
+ * INPUT:   section  -- The name of the section to store the entry under.                      *
+ *                                                                                             *
+ *          entry    -- The entry to store the point data to.                                  *
+ *                                                                                             *
+ *          value    -- The point value to store.                                              *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the point value stored to the database?                                  *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   09/19/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_Point(char const * section, char const * entry, TPoint2D<int> const & value)
+{
+	char buffer[54];
+	sprintf(buffer, "%d,%d", value.X, value.Y);
+	return(Put_String(section, entry, buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_Point -- Stores a 3D point to the database.                                   *
+ *                                                                                             *
+ *    This routine will store the 3D point value to the database under the section and entry   *
+ *    specified.                                                                               *
+ *                                                                                             *
+ * INPUT:   section  -- The name of the section that the entry will be stored under.           *
+ *                                                                                             *
+ *          entry    -- The name of the entry that the point will be stored to.                *
+ *                                                                                             *
+ *          value    -- The 3D point value to store.                                           *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the point stored to the database?                                        *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   09/19/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_Point(Wstring const & section, Wstring const & entry, TPoint2D<int> const & value) // RA2: YR's Wstring overload
+{
+	char buffer[54];
+	char * entrystr = entry.text();
+	char * sectionstr = section.text();
+
+	sprintf(buffer, "%d,%d", value.X, value.Y);
+	return(Put_String(sectionstr, entrystr, buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Point -- Fetch a point value from the INI database.                           *
+ *                                                                                             *
+ *    This routine will retrieve a point value from the database by looking in the section and *
+ *    entry specified.                                                                         *
+ *                                                                                             *
+ * INPUT:   section  -- The name of the section to search for the entry under.                 *
+ *                                                                                             *
+ *          entry    -- The entry to search for.                                               *
+ *                                                                                             *
+ *          defvalue -- The default value to return if the section and entry were not found.   *
+ *                                                                                             *
+ * OUTPUT:  Returns with the point value retrieved from the database or the default value if   *
+ *          the section and entry were not found.                                              *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   09/19/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+TPoint2D<int> const INIClass::Get_Point(char const * section, char const * entry, TPoint2D<int> const & defvalue) const
+{
+	char buffer[64];
+	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+		int x,y;
+		sscanf(buffer, "%d,%d", &x, &y);
+		return(TPoint2D<int>(x, y));
+	}
+	return(defvalue);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Point -- Fetch a 3D point from the database.                                  *
+ *                                                                                             *
+ *    This routine will retrieve a 3D point from the database from the section and entry       *
+ *    specified.                                                                               *
+ *                                                                                             *
+ * INPUT:   section  -- The name of the section to search for th entry under.                  *
+ *                                                                                             *
+ *          entry    -- The name of the entry to search for.                                   *
+ *                                                                                             *
+ *          defvaule -- The default value to return if the section and entry could not be      *
+ *                      found.                                                                 *
+ *                                                                                             *
+ * OUTPUT:  Returns with the 3D point from the database or the default value if the section    *
+ *          and entry could not be found.                                                      *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   09/19/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+TPoint2D<int> const INIClass::Get_Point(Wstring const & section, Wstring const & entry, TPoint2D<int> const & defvalue) const // RA2: YR's Wstring overload
+{
+	return(Get_Point(section.text(), entry.text(), defvalue));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_Point -- Stores a 3D point to the database.                                   *
+ *                                                                                             *
+ *    This routine will store the 3D point value to the database under the section and entry   *
+ *    specified.                                                                               *
+ *                                                                                             *
+ * INPUT:   section  -- The name of the section that the entry will be stored under.           *
+ *                                                                                             *
+ *          entry    -- The name of the entry that the point will be stored to.                *
+ *                                                                                             *
+ *          value    -- The 3D point value to store.                                           *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the point stored to the database?                                        *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   09/19/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_Point(char const * section, char const * entry, TPoint3D<int> const & value)
+{
+	char buffer[54];
+	sprintf(buffer, "%d,%d,%d", value.X, value.Y, value.Z);
+	return(Put_String(section, entry, buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_Point(Wstring const & section, Wstring const & entry, TPoint3D<int> const & value)
+{
+	char buffer[54];
+	char * entrystr = entry.text();
+	char * sectionstr = section.text();
+
+	sprintf(buffer, "%d,%d,%d", value.X, value.Y, value.Z);
+	return(Put_String(sectionstr, entrystr, buffer));
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_Point -- Fetch a 3D point from the database.                                  *
+ *                                                                                             *
+ *    This routine will retrieve a 3D point from the database from the section and entry       *
+ *    specified.                                                                               *
+ *                                                                                             *
+ * INPUT:   section  -- The name of the section to search for th entry under.                  *
+ *                                                                                             *
+ *          entry    -- The name of the entry to search for.                                   *
+ *                                                                                             *
+ *          defvaule -- The default value to return if the section and entry could not be      *
+ *                      found.                                                                 *
+ *                                                                                             *
+ * OUTPUT:  Returns with the 3D point from the database or the default value if the section    *
+ *          and entry could not be found.                                                      *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   09/19/1997 JLB : Created.                                                                 *
+ *=============================================================================================*/
+TPoint3D<int> const INIClass::Get_Point(char const * section, char const * entry, TPoint3D<int> const & defvalue) const
+{
+	char buffer[64];
+	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+		int x,y,z;
+		sscanf(buffer, "%d,%d,%d", &x, &y, &z);
+		return(TPoint3D<int>(x, y, z));
+	}
+	return(defvalue);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+TPoint3D<int> const INIClass::Get_Point(Wstring const & section, Wstring const & entry, TPoint3D<int> const & defvalue) const
+{
+	return(Get_Point(section.text(), entry.text(), defvalue));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_Point(char const * section, char const * entry, TPoint3D<float> const & value)
+{
+	char buffer[54];
+	sprintf(buffer, "%f,%f,%f", (float)value.X, (float)value.Y, (float)value.Z);
+	return(Put_String(section, entry, buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool INIClass::Put_Point(Wstring const & section, Wstring const & entry, TPoint3D<float> const & value)
+{
+	char buffer[54];
+	char * entrystr = entry.text();
+	char * sectionstr = section.text();
+
+	sprintf(buffer, "%f,%f,%f", (float)value.X, (float)value.Y, (float)value.Z);
+	return(Put_String(sectionstr, entrystr, buffer));
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+TPoint3D<float> const INIClass::Get_Point(char const * section, char const * entry, TPoint3D<float> const & defvalue) const
+{
+	char buffer[64];
+	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+		float x,y,z;
+		sscanf(buffer, "%f,%f,%f", &x, &y, &z);
+		return(TPoint3D<float>(x, y, z));
+	}
+	return(defvalue);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+TPoint3D<float> const INIClass::Get_Point(Wstring const & section, Wstring const & entry, TPoint3D<float> const & defvalue) const
+{
+	return(Get_Point(section.text(), entry.text(), defvalue));
+}
+
+
+/***********************************************************************************************
+ * INIClass::INISection::Find_Entry -- Finds a specified entry and returns pointer to it.      *
+ *                                                                                             *
+ *    This routine scans the supplied entry for the section specified. This is used for        *
+ *    internal database maintenance.                                                           *
+ *                                                                                             *
+ * INPUT:   entry -- The entry to scan for.                                                    *
+ *                                                                                             *
+ * OUTPUT:  Returns with a pointer to the entry control structure if the entry was found.      *
+ *          Otherwise it returns NULL.                                                         *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/03/1996 JLB : Created.                                                                 *
+ *   11/02/1996 JLB : Uses index handler.                                                      *
+ *=============================================================================================*/
+INIClass::INIEntry * INIClass::INISection::Find_Entry(char const * entry) const
+{
+	if (entry != NULL) {
+		int crc = CRCEngine()(entry, strlen(entry));
+		if (EntryIndex.Is_Present(crc)) {
+			return(EntryIndex[crc]);
+		}
+	}
+	return(NULL);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Put_PKey -- Stores the key to the INI database.                                   *
+ *                                                                                             *
+ *    The key stored to the database will have both the exponent and modulus portions saved.   *
+ *    Since the fast key only requires the modulus, it is only necessary to save the slow      *
+ *    key to the database. However, storing the slow key stores the information necessary to   *
+ *    generate the fast and slow keys. Because public key encryption requires one key to be    *
+ *    completely secure, only store the fast key in situations where the INI database will     *
+ *    be made public.                                                                          *
+ *                                                                                             *
+ * INPUT:   key   -- The key to store the INI database.                                        *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the key stored to the database?                                          *
+ *                                                                                             *
+ * WARNINGS:   Store the fast key for public INI database availability. Store the slow key if  *
+ *             the INI database is secure.                                                     *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/08/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+bool INIClass::Put_PKey(PKey const & key)
+{
+	char buffer[MAX_LINE_LENGTH];
+
+	int len = key.Encode_Modulus(buffer);
+	Put_UUBlock("PublicKey", buffer, len);
+
+	len = key.Encode_Exponent(buffer);
+	Put_UUBlock("PrivateKey", buffer, len);
+	return(true);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Get_PKey -- Fetch a key from the ini database.                                    *
+ *                                                                                             *
+ *    This routine will fetch the key from the INI database. The key fetched is controlled by  *
+ *    the parameter. There are two choices of key -- the fast or slow key.                     *
+ *                                                                                             *
+ * INPUT:   fast  -- Should the fast key be retrieved? The fast key has the advantage of       *
+ *                   requiring only the modulus value.                                         *
+ *                                                                                             *
+ * OUTPUT:  Returns with the key retrieved.                                                    *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/08/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+PKey INIClass::Get_PKey(bool fast) const
+{
+	PKey key;
+	char buffer[MAX_LINE_LENGTH];
+
+	if (fast) {
+		BigInt exp = PKey::Fast_Exponent();
+		exp.DEREncode((unsigned char *)buffer);
+		key.Decode_Exponent(buffer);
+	} else {
+		Get_UUBlock("PrivateKey", buffer, sizeof(buffer));
+		key.Decode_Exponent(buffer);
+	}
+
+	Get_UUBlock("PublicKey", buffer, sizeof(buffer));
+	key.Decode_Modulus(buffer);
+
+	return(key);
+}
+
+
+int INIClass::Get_Time(char const * section, char const * entry, int defvalue) const // RA2: YR's ReadTime, at 0x510460
+{
+	if (section == NULL || entry == NULL) return(defvalue);
+	INIEntry * entptr = Find_Entry(section, entry);
+	if (entptr != NULL && entptr->Value != NULL) {
+		int hours = 0;
+		int minutes = 0;
+		int seconds = 0;
+		sscanf(entptr->Value, "%02d:%02d:%02d", &hours, &minutes, &seconds);
+		return(((hours * 60 + minutes) * 60 + seconds) * 60);
+	}
+	return(defvalue);
+}
+
+
+
+bool INIClass::Put_Time(char const * section, char const * entry, int value) // RA2: YR's WriteTime, at 0x510610
+{
+	char buffer[32];
+	int seconds = value / 60;
+	int minutes = seconds / 60;
+	int hours = minutes / 60;
+	sprintf(buffer, "%02d:%02d:%02d", hours, minutes - hours * 60, seconds - minutes * 60);
+	return(Put_String(section, entry, buffer));
+}
+
+
+
+
+
+
+
+
+/// <summary>
+/// Finds the column layout of a raw text line.
+/// This routine is used by the loader when comments are being kept, so that the original
+/// spacing of a line can be reproduced when the database is written back out. Tab stops are
+/// taken into account, so the columns reported are the ones a viewer would see rather than
+/// raw character offsets.
+/// </summary>
+/// <param name="buffer">Pointer to the null terminated text line to examine.</param>
+/// <param name="assign_col">Reference to store the column of the "=" divider into.</param>
+/// <param name="value_col">Reference to store the column the value text starts at into.</param>
+/// <param name="comment_col">Reference to store the column the comment starts at into.</param>
+/// <returns>Returns with a pointer to the comment text within the line. Otherwise, NULL is
+/// returned.</returns>
+char * INIClass::Scan_Line_For_Columns(char * buffer, int & assign_col, int & value_col, int & comment_col)
+{
+	char * line_comment = NULL;
+	assign_col = -1;
+	value_col = -1;
+	comment_col = -1;
+
+	int col = 0;
+
+	while (*buffer != '\0') {
+		if (assign_col >= 0 && value_col < 0) {
+			if ((unsigned char)*buffer > _CONTROL) {
+				value_col = col;
+			}
+		}
+
+		if (*buffer == ';') {
+			comment_col = col;
+			line_comment = buffer + 1;
+			break;
+		}
+
+		switch (*buffer) {
+			case '=' :
+				if (assign_col < 0) {
+					assign_col = col;
+				}
+				col++;
+				break;
+
+			case '\t' :
+				col = (col & -8) + 8;
+				break;
+
+			default:
+				col++;
+				break;
+		}
+
+		buffer++;
+	};
+
+	assign_col = MAX(0, assign_col);
+	value_col = MAX(0, value_col);
+	comment_col = MAX(0, comment_col);
+
+	return(line_comment);
+}
+
+
+/***********************************************************************************************
+ * INIClass::Strip_Comments -- Strips comments of the specified text line.                     *
+ *                                                                                             *
+ *    This routine will scan the string (text line) supplied and if any comment portions are   *
+ *    found, they will be trimmed off. Leading and trailing blanks are also removed.           *
+ *                                                                                             *
+ * INPUT:   buffer   -- Pointer to the null terminate string to be processed.                  *
+ *                                                                                             *
+ * OUTPUT:  none                                                                               *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/03/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+void INIClass::Strip_Comments(char * buffer)
+{
+	if (buffer != NULL) {
+		char * comment = strchr(buffer, ';');
+		if (comment) {
+			*comment = '\0';
+			strtrim(buffer);
+		}
+	}
+}
+
+
+/// <summary>
+/// Is this text line a section heading?
+/// This routine is used by the loader to recognize where one section of the database ends
+/// and the next one begins. Any leading whitespace is tolerated.
+/// </summary>
+/// <param name="buffer">Pointer to the null terminated text line to examine.</param>
+/// <returns>bool; Does the line hold a bracketed section name?</returns>
+bool INIClass::Is_A_Section(char * buffer)
+{
+	if (buffer == NULL) {
+		return(false);
+	}
+
+	while ((*buffer != 0) && ((unsigned char)*buffer <= _CONTROL)) {
+		buffer++;
+	}
+
+	if (buffer[0] == '[' && strchr(buffer, ']') != NULL) {
+		return(true);
+	}
+
+	return(false);
+}
+
+
+
+/// <summary>
+/// Destroys the entry object.
+/// This routine frees the entry name and its value text, along with any comments that were
+/// preserved for this line when the database was loaded.
+/// </summary>
+INIClass::INIEntry::~INIEntry(void)
+{
+	free(Entry);
+	Entry = NULL;
+	free(Value);
+	Value = NULL;
+
+	while (PrefixComment != NULL) {
+		free(PrefixComment->Comment);
+		INIComment * next = PrefixComment->Next;
+		delete PrefixComment;
+		PrefixComment = next;
+	};
+
+	free(LineComment);
+	LineComment = NULL;
+}
+
+
+/// <summary>
+/// Destroys the section object.
+/// This routine frees the section name, the entries it holds, and any comment lines that
+/// were preserved above the section heading when the database was loaded.
+/// </summary>
+INIClass::INISection::~INISection(void)
+{
+	free(Section);
+	Section = 0;
+	EntryList.Delete();
+	EntryIndex.Clear();
+
+	while (PrefixComment != NULL) {
+		free(PrefixComment->Comment);
+		INIComment * next = PrefixComment->Next;
+		delete PrefixComment;
+		PrefixComment = next;
+	}
+}

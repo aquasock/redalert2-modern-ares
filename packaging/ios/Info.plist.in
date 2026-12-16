@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The iOS app's Info.plist (native/CMakeLists.txt, build-ios.command; Scout1247; lane Y7:
+     also Yuri's Revenge's YR.app, ra2_ios_app).
+     Landscape only (the game's 4:3 picture); Documents is visible in Files
+     (Documents/Game holds RA2.INI and the saved games, which move between the
+     Mac and the phone). -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleIdentifier</key><string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
+  <key>CFBundleName</key><string>@RA2_IOS_APP_NAME@</string>
+  <key>CFBundleDisplayName</key><string>@RA2_IOS_APP_NAME@</string>
+  <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
+  <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>@RA2_IOS_PLATFORM@</string></array>
+  <key>DTPlatformName</key><string>@RA2_IOS_PLATFORM_NAME@</string>
+  <key>DTSDKName</key><string>@RA2_IOS_SDK_NAME@</string>
+  <key>MinimumOSVersion</key><string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+  <key>LSRequiresIPhoneOS</key><true/>
+  <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+  <key>UISupportedInterfaceOrientations</key><array>
+    <string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+  <key>CFBundleIcons</key><dict>
+    <key>CFBundlePrimaryIcon</key><dict>
+      <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
+    </dict>
+  </dict>
+  <key>CFBundleIcons~ipad</key><dict>
+    <key>CFBundlePrimaryIcon</key><dict>
+      <key>CFBundleIconFiles</key><array>
+        <string>AppIcon60x60</string><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string>
+      </array>
+    </dict>
+  </dict>
+  <key>UILaunchScreen</key><dict/>
+  <key>UIRequiresFullScreen</key><true/>
+  <key>UIStatusBarHidden</key><true/>
+  <key>UIFileSharingEnabled</key><true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+  <key>UIApplicationSupportsIndirectInputEvents</key><true/>
+  <key>NSHumanReadableCopyright</key><string>Unofficial native port, not affiliated with or endorsed by Electronic Arts. Command &amp; Conquer and Red Alert are trademarks of Electronic Arts Inc. No game data is included. GNU GPL v3 or later.</string>
+  <!-- RAR archives (mod import: the Mods screen's picker offers them; platform/sdl/mod_import.cpp unpacks them
+       with libarchive): RARLAB's type, declared here so the Files app's .rar files match it. -->
+  <key>UTImportedTypeDeclarations</key><array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.rarlab.rar-archive</string>
+      <key>UTTypeDescription</key><string>RAR archive</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>rar</string></array>
+        <key>public.mime-type</key><array><string>application/vnd.rar</string><string>application/x-rar-compressed</string></array>
+      </dict>
+    </dict>
+  </array>
+  <key>NSLocalNetworkUsageDescription</key><string>Network (LAN) games find and talk to other players' games on your local network.</string>
+</dict>
+</plist>

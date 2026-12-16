@@ -1,0 +1,5 @@
+// Layout dumps only (tools/original_layouts.py --game yr, lane Y10): the i686-msvc dump has
+// no C++ library; this stands in for <cctype> as far as the YR tree uses it.
+#pragma once
+#include <ctype.h>
+namespace std {}

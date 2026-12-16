@@ -1,0 +1,18 @@
+# vendor/launcher-assets: the combined app's launcher fonts and text rasteriser (lane P106), copied unchanged from
+# their upstream repositories at the commits in the URLs below. Never edit these files: tools/fetch_launcher_assets.sh
+# downloads them again from these URLs and rewrites the digests (re-pin: change a URL, run it); --verify only
+# compares. tools/check_tree.py and yr/combined.cmake check the digests. Licences: THIRD_PARTY.md.
+url Oxanium-Bold.ttf https://raw.githubusercontent.com/sevmeyer/oxanium/a8f39e0c71186190027a093e9001459410192d1e/fonts/ttf/Oxanium-Bold.ttf
+url Oxanium-SemiBold.ttf https://raw.githubusercontent.com/sevmeyer/oxanium/a8f39e0c71186190027a093e9001459410192d1e/fonts/ttf/Oxanium-SemiBold.ttf
+url Oxanium-OFL.txt https://raw.githubusercontent.com/sevmeyer/oxanium/a8f39e0c71186190027a093e9001459410192d1e/OFL.txt
+url IBMPlexSans-Regular.ttf https://raw.githubusercontent.com/IBM/plex/ba3013d72a8419a22c758cc51c44e04ac7ea565b/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf
+url IBMPlexMono-Regular.ttf https://raw.githubusercontent.com/IBM/plex/ba3013d72a8419a22c758cc51c44e04ac7ea565b/packages/plex-mono/fonts/complete/ttf/IBMPlexMono-Regular.ttf
+url IBMPlex-OFL.txt https://raw.githubusercontent.com/IBM/plex/ba3013d72a8419a22c758cc51c44e04ac7ea565b/LICENSE.txt
+url stb_truetype.h https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_truetype.h
+sha256 15a44f661fd962c64cabe069a5f9f6fab85a412188f028d3e04da2ff917e37cc Oxanium-Bold.ttf
+sha256 e2d77ec4ee67b0152166adf5d6393360550a012c2066e0d4589053e14a733cdc Oxanium-SemiBold.ttf
+sha256 fe17c0f2581d71b4e1ea7e636e7f4877c29223e11bb1dd1a871e8c3f2a86336b Oxanium-OFL.txt
+sha256 b47ebd72b5ce53b60f909033ff84d6fc12358cc147e2981f8c321ad3f36246b6 IBMPlexSans-Regular.ttf
+sha256 7c6fbddca4b700be918f5f6183d9bd4464fa427fe435f0b480d77fe2bb8c5a43 IBMPlexMono-Regular.ttf
+sha256 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da IBMPlex-OFL.txt
+sha256 428cfe93520f2aed5e413a220b0db5bba5b17e2ebe5a64e4a8efa9eeeb67ec5f stb_truetype.h

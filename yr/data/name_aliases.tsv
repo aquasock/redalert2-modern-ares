@@ -1,0 +1,126 @@
+# YR functions the tree defines under one name and calls under another (one address each, data/manifest.csv).
+# yr_aliases.py adds these rows to aliases.tsv (ld64 -alias_list). alias<TAB>target (Mach-O symbols).
+alias	target
+__Z26FileSystem_LoadWholeFileExPKcRb	__ZN10FileSystem15LoadWholeFileExEPKcRb
+__ZN15ObjectTypeClass8One_TimeEv	__Z12FUN_005F76B0v
+__Z12FUN_0053D330v	__ZN13IonBlastClass8One_TimeEv
+__ZN13IonStormClass19Is_Ion_Storm_ActiveEv	__Z12FUN_0053A100v
+__Z13Vox_From_NamePKc	__Z12FUN_00753250PKc
+__Z17Fill_Surface_RectP8BSurfaceP5TRectIiEi	__Z17Fill_Surface_RectP7SurfacePK5TRectIiEb
+__Z21House_From_HousesType10HousesType	__ZN10HouseClass18FindByCountryIndexEi
+__ZN11TechnoClass21Create_Planning_TokenEv	__Z18Planning_New_TokenP11TechnoClass
+__ZNK10HouseClass15Is_Human_PlayerEv	__ZNK10HouseClass12FUN_0050B730Ev
+__ZN8MapClass20Update_Pathfinding_1Ev	__ZN8MapClass10Zone_ResetEv
+__ZN17InputManagerClass5CheckEv	__ZNK15WWKeyboardClass5CheckEv
+__ZN17InputManagerClass3GetEv	__ZN15WWKeyboardClass3GetEv
+_Draw_Voxel_Regular_Normals_ASM	__Z26Draw_Voxel_Regular_NormalsP23VoxelFuncArgumentStruct
+_Draw_Voxel_Reverse_Normals_ASM	__Z26Draw_Voxel_Reverse_NormalsP23VoxelFuncArgumentStruct
+_Draw_Voxel_Regular_Lighting_Normals_ASM	__Z35Draw_Voxel_Regular_Normals_LightingP23VoxelFuncArgumentStruct
+_Draw_Voxel_Reverse_Lighting_Normals_ASM	__Z35Draw_Voxel_Reverse_Normals_LightingP23VoxelFuncArgumentStruct
+_Draw_Voxel_Regular_ASM	__Z18Draw_Voxel_RegularP23VoxelFuncArgumentStruct
+_Draw_Voxel_Reverse_ASM	__Z18Draw_Voxel_ReverseP23VoxelFuncArgumentStruct
+__ZN9OwnerDraw12Begin_DialogEiPFiP6HWND__jyxEx	__ZN2UI11BeginDialogEiPFiP6HWND__jyxEi
+__Z18AudioLevelWaitFadePv	__Z18AudioLevelWaitFadeP10AudioLevel
+__ZN10HouseClass14Get_Base_CoordEv	__ZNK10HouseClass12FUN_0050DF30Ev
+# TechnoClass's virtual slots 0x3D0 and 0x3E0-0x3EC (lane Y4): gamemd.exe's TechnoClass, FootClass,
+# InfantryClass, UnitClass, BuildingClass and AircraftClass vtables all point them at these addresses.
+__ZNK11TechnoClass16IsNotSprayAttackEv	__ZNK11TechnoClass12FUN_0070DD70Ev
+__ZNK11TechnoClass23GetSecondaryWeaponIndexEv	__ZNK11TechnoClass12FUN_0070DD90Ev
+__ZNK11TechnoClass17IsNotSprayAttack2Ev	__ZNK11TechnoClass12FUN_0070DDA0Ev
+__ZNK11TechnoClass10IsAreaFireEv	__ZNK11TechnoClass12FUN_0070DD50Ev
+__ZN11TechnoClass5GuardEv	__ZN11TechnoClass12FUN_0070F850Ev
+__ZNK11TechnoClass24GetFireErrorWithoutRangeEP13AbstractClassi	__ZNK11TechnoClass12FUN_006FC090EP13AbstractClassi
+# TibSun's ObjectClass::Direction is the tree's AbstractClass::GetTargetDirection (0x005F3DB0, one body; lane Y4).
+__ZNK11ObjectClass9DirectionEPK13AbstractClass	__ZNK13AbstractClass18GetTargetDirectionEPKS_
+# The area damage, 0x00489280, under its three names (lane Y4): combat_native.inc defines Explosion_Damage.
+__Z12FUN_00489280RK5CoordiP11TechnoClassPK16WarheadTypeClassbP10HouseClass	__Z16Explosion_DamageRK5CoordiP11TechnoClassPK16WarheadTypeClassbP10HouseClass
+__ZN8MapClass10DamageAreaERK5CoordiP11TechnoClassPK16WarheadTypeClassbP10HouseClass	__Z16Explosion_DamageRK5CoordiP11TechnoClassPK16WarheadTypeClassbP10HouseClass
+__ZNK13BuildingClass18Fetch_Super_WeaponEv	__ZNK13BuildingClass16FirstActiveSWIdxEv
+__ZNK13BuildingClass19Fetch_Super_Weapon2Ev	__ZNK13BuildingClass17SecondActiveSWIdxEv
+# The sound system master's pointer, 0x00816514 (lane Y7): audio.cpp passes DAT_00816514 to AudioLoadSystem;
+# drv_dsnd.cpp defines it as AudioSystemDSD (gamemd.exe: 0x00816514 holds 0x00816358, the master named
+# "Direct Sound Driver V2.0" whose load is audioLoad 0x00409470). Before, the copy from gamemd.exe held 32-bit addresses.
+_DAT_00816514	_AudioSystemDSD
+# TechnoClass::ScanForTiberium (vtable slot 0x338) is the tree's TechnoClass::FUN_0070F8F0 (lane Y7: gamemd.exe's
+# BuildingClass vtable holds 0x0070F8F0 there; a deployed slave miner's manager scans with it; the second parameter is unused).
+__ZN11TechnoClass15ScanForTiberiumEib	__ZN11TechnoClass12FUN_0070F8F0Eij
+# Is_Speaking (vox.h; Select_Game waits on it at Exit Game with sound on) is the tree's FUN_007529E0 (lane Y8: gamemd.exe 0x007529E0
+# services the speech queue and answers whether the EVA stream plays or a speech waits, as the RA2 twin 0x00715E20).
+__Z11Is_Speakingv	__Z12FUN_007529E0v
+# ShapeSet::Get_Color is SHPStruct::GetColor (lane Y8: gamemd.exe calls 0x0069E860 for it, which resolves an SHPReference
+# to the file behind it; lane Y3's TibSun-text draft read the reference object's own bytes as frame records: wrong radar colours
+# of overlays and reads past the reference, found by guard malloc).
+__ZNK8ShapeSet9Get_ColorEi	__ZNK9SHPStruct8GetColorEi
+# ShapeSet's other frame methods are SHPStruct's too (lane Y8; hdr/shapeset.h fixup: gamemd.exe calls these where the tree has inlines).
+__ZNK8ShapeSet8Get_DataEi	__ZNK9SHPStruct9GetPixelsEi
+__ZNK8ShapeSet8Get_RectEi	__ZNK9SHPStruct14GetFrameBoundsEi
+__ZNK8ShapeSet14Is_TransparentEi	__ZNK9SHPStruct15HasTransparencyEi
+__ZNK8ShapeSet17Is_RLE_CompressedEi	__ZNK9SHPStruct14HasCompressionEi
+# TechnoClass::Destroy (ObjectClass vtable slot 0x170) is the tree's TechnoClass::FUN_00710460 (lane Y11: gamemd.exe's TechnoClass,
+# FootClass, BuildingClass, InfantryClass and AircraftClass vtables hold 0x00710460 there, UnitClass::Destroy calls it; it frees
+# the mind-controlled units. A unit dying while mind-controlling reached the trap in a long skirmish under ctest -j4).
+__ZN11TechnoClass7DestroyEv	__ZN11TechnoClass12FUN_00710460Ev
+# HouseClass::Is_Build_Limited is the tree's HouseClass::FUN_0050B370 (lane Y11b: FactoryClass::Set 0x004C9C70 calls 0x0050B370
+# where the tree calls Is_Build_Limited; a second unit queued in a factory reached the trap).
+__ZNK10HouseClass16Is_Build_LimitedEPK15TechnoTypeClass	__ZN10HouseClass12FUN_0050B370EPK15TechnoTypeClass
+# CellClass::On_Ground (AbstractClass vtable slot 20) is the tree's CellClass::Is_Tile_Not_Water (lane Y12: gamemd.exe's CellClass vtable
+# 0x007E4EEC holds 0x004867E0 at slot 20, the folded body of both; reached when a unit attacks another and checks its target on the ground).
+__ZNK9CellClass9On_GroundEv	__ZNK9CellClass17Is_Tile_Not_WaterEv
+# FUN_004C3E30 (the main menu's Credits, init.cpp) is Show_Who_Was_Responsible (lane Y12: gamemd.exe's Do_Win 0x006859EE calls 0x004C3E30
+# after a campaign's final movie; glue/egos_native.inc).
+__Z12FUN_004C3E30v	__Z24Show_Who_Was_Responsiblev
+# Submit_Radar_Event (revent.h; TAction RADAR_EVENT, TechnoClass::Update_Radar_Position) is RadarEventClass::Create, gamemd.exe 0x0065FA70
+# (lane Y12: the tree defines it as the static member and declares the free function too).
+__Z18Submit_Radar_Event14RadarEventType4Cell	__ZN15RadarEventClass6CreateE14RadarEventType4Cell
+# FUN_00622B50 (stlscore.cpp: the campaign score screen's dialog procedure passes the rest on to it) is UI::StandardWndProc, gamemd.exe 0x00622B50 (lane Y12).
+__Z12FUN_00622B50P6HWND__jyx	__ZN2UI15StandardWndProcEP6HWND__jyx
+# FUN_005BF390 (taction.cpp: the in-game movie actions) is Play_Ingame_Movie(VQType, bool), gamemd.exe 0x005BF390 (lane Y12, the campaign chain reached it).
+__Z12FUN_005BF3906VQTypeb	__Z17Play_Ingame_Movie6VQTypeb
+# FUN_0041C610 (init.cpp Delete_All_Objects: the qsort compare of the object index) is IndexClass<int, AbstractClass *>::search_compfunc, gamemd.exe 0x0041C610 (lane Y12).
+__Z12FUN_0041C610PKvS0_	__ZN10IndexClassIiP13AbstractClassE15search_compfuncEPKvS4_
+# Bit_Stuff / Bit_Unstuff_String (bfiofile2.cpp, gamemd.exe 0x004335E0 / 0x00433770) as wstring.cpp declares them (wide source, char buffers; lane YW, the LAN names): one function each, the parameters pointers and ints either way.
+__Z9Bit_StuffPKtPci	__Z9Bit_StuffPhS_i
+__Z18Bit_Unstuff_StringPKcPti	__Z18Bit_Unstuff_StringPhPtj
+# Build_Number (winstub.h) is FUN_00777B50, since 5d9f1c00 Channel_Version (winstub.cpp, gamemd.exe 0x00777B50: the build number DAT_00822D1C), lane YW: the network packets carry it.
+__Z12Build_Numberv	__Z15Channel_Versionv
+# OwnerDraw::Draw_Dialog_Back (netshare.cpp ODMessageBox_Proc, queue.cpp, worlddom.cpp) is OwnerDraw::Paint: gamemd.exe 0x005E2E64 calls 0x00621E90 there (lane YW, the network message box).
+__ZN9OwnerDraw16Draw_Dialog_BackEP6HWND__	__ZN9OwnerDraw5PaintEP6HWND__
+# TechnoClass::GotHijacked is TechnoClass vtable slot 0x2E0, which gamemd.exe fills with 0x0070D980, the tree's (empty)
+# TechnoClass::Scatter_Incoming_Infantry; BuildingClass's override 0x004576F0 scatters the infantry heading into it (lane Y14).
+__ZN11TechnoClass11GotHijackedEv	__ZNK11TechnoClass25Scatter_Incoming_InfantryEv
+# BuildingClass::Spied_By (the TibSun-text Per_Cell_Process draft's spy entry) is gamemd.exe's BuildingClass::Infiltrate,
+# 0x004571E0, which InfantryClass::Per_Cell_Process (0x00519630) calls there (lane Y14).
+__ZN13BuildingClass8Spied_ByEP10HouseClass	__ZN13BuildingClass10InfiltrateEP10HouseClass
+__ZNK15TechnoTypeClass10Get_WeaponEi	__ZN15TechnoTypeClass9GetWeaponEi
+__ZN13IonStormClass14Lightning_BoltE4Cell	__Z12FUN_0053A1404Cell
+__ZN13IonStormClass13Ion_Storm_EndEv	__Z12FUN_0053A090v
+__ZN18BeaconManagerClass13Remove_BeaconEii	__ZN18BeaconManagerClass12DeleteBeaconEii
+__Z17Fill_Surface_RectP7SurfaceRK5TRectIiEi	__Z17Fill_Surface_RectP7SurfacePK5TRectIiEb
+__Z22OwnerDraw_GetRectangleP6HWND__P5TRectIiE	__Z16Get_Display_RectP6HWND__P7tagRECT
+__ZN16GScreenClassStub14Flag_To_RedrawEi	__ZN12GScreenClass14Flag_To_RedrawE18GScreenRedrawFlags
+__ZN12SidebarClass17Zoom_Mode_ControlEv	__Z17Zoom_Mode_Controlv
+__ZN14SpotlightClassD1Ev	__ZN14SpotLightClassD1Ev
+# Main_Game calls Init_Game(argc, argv) (lane P64): upstream matches Init_Game (0x0052BA60) as int Init_Game(void), which
+# retired the port's draft (yr/glue/init_game_native.inc); the arguments go unread, as in gamemd.exe.
+__Z9Init_GameiPPc	__Z9Init_Gamev
+# WS_Save_Dialog_Values (lane P64): the name the old pin gave 0x00608070 (a dialog's slide-out), which the Enhancements page
+# (glue/mainopt_native.inc) and the network screens call; upstream ac45ee9e defines it as FUN_00608070.
+__Z21WS_Save_Dialog_ValuesP6HWND__	__Z12FUN_00608070P6HWND__
+# Lane P90 (re-pin to 5d9f1c00): upstream names these addresses now, but a caller unit declares them otherwise, so the
+# address binding no longer applies: scenario.cpp's Audio_Level_Fade_To_Zero(void *) is audio.cpp's (AudioLevel *) at
+# 0x00407070; mpcoop.cpp's free __fastcall Next_Map(CoopCampaignClass *) is CoopCampaignClass::Next_Map at 0x0049B930
+# (the campaign is the first argument either way; the bool result goes unread).
+__Z24Audio_Level_Fade_To_ZeroPv	__Z24Audio_Level_Fade_To_ZeroP10AudioLevel
+__Z8Next_MapP17CoopCampaignClass	__ZN17CoopCampaignClass8Next_MapEv
+# MapClass::Cell_Threat (TibSun's name, map.h; astar.cpp and team.cpp call it) is gamemd.exe 0x0056BCD0, the tree's
+# MapClass::GetThreatPosed (the same body; the house by pointer, a const member: the same arm64 call). Lane P91 retired the
+# TibSun-text draft in glue/map_zones_native.inc.
+__ZN8MapClass11Cell_ThreatERK4CellRK10HouseClass	__ZNK8MapClass14GetThreatPosedERK4CellP10HouseClass
+# Attaches_To(TActionType) (TibSun's name, taction.h; TriggerTypeClass::Attaches_To calls it) is gamemd.exe 0x006E3EE0, the tree's
+# __fastcall int Action_Flags(int) (the same body; an int-sized enum and its int: the same arm64 call). Lane P91 retired the
+# TibSun-text draft (glue/taction_native.inc).
+__Z11Attaches_To11TActionType	__Z12Action_Flagsi
+# BuildingClass::ForceCreate (the TechnoClass vtable's slot, building.h; HouseClass::RespawnStartingForces and the trigger action
+# "create building at" call it) is gamemd.exe 0x00458A80, the tree's BuildingClass::FUN_00458A80(Coord const &, Dir256) (the coord
+# by reference, an int-sized enum for the unsigned: the same arm64 call). Lane P91 retired lane N3's stand-in (glue/building_native.inc).
+__ZN13BuildingClass11ForceCreateER5Coordj	__ZN13BuildingClass12FUN_00458A80ERK5Coord6Dir256

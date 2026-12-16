@@ -1,0 +1,1633 @@
+/*******************************************************************************
+ *                                O P E N  T S
+ *******************************************************************************
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright 2026 OpenTS contributors
+ *
+ * See LICENSE.md for applicable additional terms and warranty disclaimers.
+ ******************************************************************************/
+
+#include "always.h"
+
+#include "msanim.h"
+#include "bitfont.h"
+
+#include "_mixfile.h"
+#include "_palette.h"
+#include "_surface.h"
+#include "ccfile.h"
+#include "convert.h"
+#include "data.h"
+#include "dbgprint.h"
+#include "draw.h"
+#include "dsaudio.h"
+#include "globals.h"
+#include "goptions.h"
+#include "mixfile.h"
+#include "movies.h"
+#include "msfont.h"
+#include "ownrdraw.h"
+#include "pcx.h"
+#include "shapeset.h"
+#include "wstring.h"
+#include "bittext.h"
+#include "misc.h"
+void Play_Named_Sound(char const * name, int volume); // RA2: plays a sound effect of the audio library by its name
+
+
+
+ShapeFlags_Type FadeStages[4] = { ShapeFlags_Type(SHAPE_WIN_REL | SHAPE_TRANSLUCENT75),
+								  ShapeFlags_Type(SHAPE_WIN_REL | SHAPE_TRANSLUCENT50),
+								  ShapeFlags_Type(SHAPE_WIN_REL | SHAPE_TRANSLUCENT25),
+								  ShapeFlags_Type(SHAPE_WIN_REL | SHAPE_NORMAL) };
+
+
+/// <summary>
+/// Creates a shape drawer from the palette file named.
+/// The palette is loaded and installed as the game palette, then a drawer is built
+/// against the visible surface so that the anims have something to render their shapes
+/// with. Be aware that the game palette is replaced as a side effect.
+/// </summary>
+/// <param name="palette_name">The name of the palette file to load.</param>
+/// <returns>Returns with a pointer to the drawer created. If the palette cannot be
+/// loaded, then NULL is returned.</returns>
+ConvertClass * Create_Drawer(Wstring const & palette_name)
+{
+	if (palette_name == (char const *)NULL) {
+		return(NULL);
+	}
+
+	CCFileClass file(palette_name);
+
+	if (!file.Is_Available(0)) {
+		return(NULL);
+	}
+
+	PaletteClass * palette = (PaletteClass *)Load_Alloc_Data(file);
+	if (palette == NULL) {
+		return(NULL);
+	}
+
+	for (int gindex = 0; gindex < 256; gindex++) {
+		CCPalette[gindex] = RGBClass(
+			((unsigned char *)*palette)[gindex*3]<<2,
+			((unsigned char *)*palette)[gindex*3+1]<<2,
+			((unsigned char *)*palette)[gindex*3+2]<<2);
+	}
+
+	delete palette;
+
+	return(new ConvertClass(CCPalette, CCPalette, *VisibleSurface));
+}
+
+
+/// <summary>
+/// Destroys the anim.
+/// </summary>
+MSAnim::~MSAnim(void)
+{
+}
+
+
+/// <summary>
+/// Creates a shape anim from the shape file named.
+/// The shape is fetched out of the mix file catalog where possible, and only loaded from
+/// disk on its own account when the catalog does not carry it. The anim starts out set to
+/// play every frame the shape holds.
+/// </summary>
+/// <param name="name">The name of the shape file to animate.</param>
+/// <param name="drawer">The drawer to render the shape with.</param>
+/// <param name="rate">The delay in game frames between animation frames.</param>
+/// <param name="loop">Should the animation start over when it runs off the end?</param>
+/// <param name="flags">The shape drawing flags to render with.</param>
+MSShapeAnim::MSShapeAnim(Wstring const & name, int x, int y, ConvertClass * drawer, int rate, bool loop, ShapeFlags_Type flags) :
+	MSAnim(x, y),
+	Drawer(drawer),
+	Loop(loop),
+	Rate(rate),
+	CurFrame(0),
+	ShapeFlags(flags),
+	AllocLoaded(false)
+{
+	Shape = (SHPStruct *)Load_Alloc_Data(name, &AllocLoaded);
+	StartFrame = 0;
+	StopFrame = Shape->Get_Count() - 1;
+}
+
+
+/// <summary>
+/// Destroys the shape anim.
+/// The shape data is only freed when this anim loaded it itself. A shape borrowed from
+/// the mix file catalog is left alone.
+/// </summary>
+MSShapeAnim::~MSShapeAnim(void)
+{
+	if (Shape != NULL && AllocLoaded) {
+		delete (ShapeSet *)Shape;
+		Shape = NULL;
+		AllocLoaded = false;
+	}
+}
+
+
+/// <summary>
+/// Sets the frame the shape anim is displaying.
+/// The area the shape occupies is restored from the backdrop first, so the frame being
+/// left behind does not linger under the new one. A frame beyond the end of the shape is
+/// clamped to the last one.
+/// </summary>
+/// <param name="frame">The shape frame to display.</param>
+void MSShapeAnim::Set_Frame(unsigned frame)
+{
+	Rect rect = Get_Rect();
+	CurFrame = frame;
+	if (rect != Get_Rect()) {
+		HiddenSurface->Blit_From(rect, *AlternateSurface, rect);
+	}
+	if (CurFrame >= (unsigned)Shape->Get_Count()) {
+		CurFrame = Shape->Get_Count() - 1;
+	}
+}
+
+
+/// <summary>
+/// Sets the first frame of the animation loop.
+/// This is the frame a looping anim comes back to once it has run past its stop frame.
+/// A frame beyond the end of the shape is clamped to the last one.
+/// </summary>
+/// <param name="frame">The frame the animation should start at.</param>
+void MSShapeAnim::Set_Start_Frame(unsigned frame)
+{
+	StartFrame = frame;
+	if (StartFrame >= (unsigned)Shape->Get_Count()) {
+		StartFrame = Shape->Get_Count() - 1;
+	}
+}
+
+
+/// <summary>
+/// Sets the last frame of the animation loop.
+/// The anim either loops back to its start frame or reports itself finished once it runs
+/// past this one. A frame beyond the end of the shape is clamped to the last one.
+/// </summary>
+/// <param name="frame">The frame the animation should end at.</param>
+void MSShapeAnim::Set_Stop_Frame(unsigned frame)
+{
+	StopFrame = frame;
+	if (StopFrame >= (unsigned)Shape->Get_Count()) {
+		StopFrame = Shape->Get_Count() - 1;
+	}
+}
+
+
+/// <summary>
+/// Advances the shape anim by one frame.
+/// The area the previous frame occupied is restored from the backdrop and the next frame
+/// is drawn in its place. A non-looping anim reports itself finished once it runs past
+/// its stop frame.
+/// </summary>
+/// <param name="rect">Filled in with the area disturbed, for the caller to update.</param>
+/// <returns>bool; Has the anim finished and become ready for deletion?</returns>
+bool MSShapeAnim::Advance(Surface * surface, Rect & rect)
+{
+	if (Active == true && Timer == 0) {
+
+		Timer = Rate;
+
+		Rect draw_rect = Shape->GetFrameBounds(CurFrame);
+		draw_rect.X += XPos;
+		draw_rect.Y += YPos;
+		if (ShapeFlags & SHAPE_CENTER) {
+			draw_rect.X -= Shape->Get_Width() / 2;
+			draw_rect.Y -= Shape->Get_Height() / 2;
+		}
+
+		surface->Blit_From(draw_rect, *AlternateSurface, draw_rect);
+
+		if (++CurFrame > StopFrame) {
+			if (!Loop) {
+				rect = draw_rect;
+				return(true);
+			}
+			CurFrame = StartFrame;
+		}
+
+		Draw_Shape(*surface, *Drawer, (ShapeSet *)Shape, CurFrame, Point2D(XPos, YPos), surface->Get_Rect(), ShapeFlags_Type(ShapeFlags | SHAPE_WIN_REL));
+
+		rect = Shape->GetFrameBounds(CurFrame);
+		rect.X += XPos;
+		rect.Y += YPos;
+		if (ShapeFlags & SHAPE_CENTER) {
+			rect.X -= Shape->Get_Width() / 2;
+			rect.Y -= Shape->Get_Height() / 2;
+		}
+
+		rect = Union(rect, draw_rect);
+		return(false);
+	}
+
+	rect.Set(0, 0, 0, 0);
+	return(false);
+}
+
+
+/// <summary>
+/// Draws the shape anim in its current state.
+/// This routine is used when another anim has drawn over the area this one occupies.
+/// </summary>
+/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
+void MSShapeAnim::Redraw(Surface * surface, Rect const * rect)
+{
+	Rect shape_rect(0, 0, 0, 0);
+
+	if (rect != NULL) {
+
+		shape_rect = Shape->GetFrameBounds(CurFrame);
+		shape_rect.X += XPos;
+		shape_rect.Y += YPos;
+		if (ShapeFlags & SHAPE_CENTER) {
+			shape_rect.X -= Shape->Get_Width() / 2;
+			shape_rect.Y -= Shape->Get_Height() / 2;
+		}
+
+		shape_rect = Intersect(*rect, shape_rect);
+
+		if (!shape_rect.Is_Valid()) {
+			return;
+		}
+	}
+
+	if (Active) {
+		Draw_Shape(*surface, *Drawer, (ShapeSet *)Shape, CurFrame, Point2D(XPos, YPos), surface->Get_Rect(), ShapeFlags_Type(ShapeFlags | SHAPE_WIN_REL));
+	}
+}
+
+
+/// <summary>
+/// Fetches the area the shape anim currently occupies.
+/// </summary>
+/// <returns>Returns with the bounding rectangle of the frame on display.</returns>
+Rect MSShapeAnim::Get_Rect(void) const
+{
+	Rect rect = Shape->GetFrameBounds(CurFrame);
+	rect.X += XPos;
+	rect.Y += YPos;
+	if (ShapeFlags & SHAPE_CENTER) {
+		rect.X -= Shape->Get_Width() / 2;
+		rect.Y -= Shape->Get_Height() / 2;
+	}
+	return(rect);
+}
+
+
+/// <summary>
+/// Creates a shape anim that fades itself in as it plays.
+/// The shape is drawn through the translucency stages as the animation runs, so it
+/// appears to materialize rather than simply arrive. Since it is see-through while it
+/// fades, the siblings behind it have to be redrawn as it goes.
+/// </summary>
+/// <param name="name">The name of the shape file to animate.</param>
+/// <param name="drawer">The drawer to render the shape with.</param>
+/// <param name="rate">The delay in game frames between animation frames.</param>
+/// <param name="flags">The shape drawing flags to render with.</param>
+/// <param name="vector">The list of sibling anims to repair over this one.</param>
+MSFadeAnim::MSFadeAnim(Wstring const & name, int x, int y, ConvertClass * drawer, int rate, ShapeFlags_Type flags, MS_ANIM_LIST * vector) :
+	MSShapeAnim(name, x, y, drawer, rate, false, flags),
+	FadeStage(0),
+	Anims(vector)
+{
+}
+
+
+/// <summary>
+/// Advances the fading shape anim by one frame.
+/// The area the previous frame occupied is restored from the backdrop and every sibling
+/// anim overlapping it is asked to repair itself, before the next frame goes down at
+/// whatever translucency the fade has reached.
+/// </summary>
+/// <param name="rect">Filled in with the area disturbed, for the caller to update.</param>
+/// <returns>bool; Has the anim finished and become ready for deletion?</returns>
+bool MSFadeAnim::Advance(Surface * surface, Rect & rect)
+{
+	if (Active == true && Timer == 0) {
+
+		Timer = Rate;
+
+		ShapeFlags_Type flags;
+		if (FadeStage < 4) {
+			flags = ShapeFlags_Type(ShapeFlags | FadeStages[FadeStage]);
+		} else {
+			flags = ShapeFlags_Type(ShapeFlags | FadeStages[3]);
+		}
+
+		Rect draw_rect = Shape->GetFrameBounds(CurFrame);
+		draw_rect.X += XPos;
+		draw_rect.Y += YPos;
+		if (flags & SHAPE_CENTER) {
+			draw_rect.X -= Shape->Get_Width() / 2;
+			draw_rect.Y -= Shape->Get_Height() / 2;
+		}
+
+		surface->Blit_From(draw_rect, *AlternateSurface, draw_rect);
+
+		if (Anims != NULL) {
+			int my_id = Anims->ID(this);
+			for (int i = 0; i < Anims->Count(); i++) {
+				if (i != my_id) {
+					(*Anims)[i]->Redraw(surface, &draw_rect);
+				}
+			}
+		}
+
+		if (++CurFrame > StopFrame) {
+			if (!Loop) {
+				rect.Set(0, 0, 0, 0);
+				return(true);
+			}
+			CurFrame = StartFrame;
+		}
+
+		if (++FadeStage < 4) {
+			flags = ShapeFlags_Type(ShapeFlags | FadeStages[FadeStage]);
+		} else {
+			flags = ShapeFlags_Type(ShapeFlags | FadeStages[3]);
+		}
+
+		Draw_Shape(*surface, *Drawer, (ShapeSet *)Shape, CurFrame, Point2D(XPos, YPos), surface->Get_Rect(), flags);
+
+		rect = Shape->GetFrameBounds(CurFrame);
+		rect.X += XPos;
+		rect.Y += YPos;
+		if (flags & SHAPE_CENTER) {
+			rect.X -= Shape->Get_Width() / 2;
+			rect.Y -= Shape->Get_Height() / 2;
+		}
+
+		rect = Union(rect, draw_rect);
+		return(false);
+	}
+
+	rect.Set(0, 0, 0, 0);
+	return(false);
+}
+
+
+/// <summary>
+/// Draws the fading shape anim in its current state.
+/// This routine is used when another anim has drawn over the area this one occupies. The
+/// shape is drawn at whatever translucency the fade has reached.
+/// </summary>
+/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
+void MSFadeAnim::Redraw(Surface * surface, Rect const * rect)
+{
+	Rect shape_rect(0, 0, 0, 0);
+
+	if (rect != NULL) {
+
+		shape_rect = Shape->GetFrameBounds(CurFrame);
+		shape_rect.X += XPos;
+		shape_rect.Y += YPos;
+		if (ShapeFlags & SHAPE_CENTER) {
+			shape_rect.X -= Shape->Get_Width() / 2;
+			shape_rect.Y -= Shape->Get_Height() / 2;
+		}
+
+		shape_rect = Intersect(*rect, shape_rect);
+
+		if (!shape_rect.Is_Valid()) {
+			return;
+		}
+	}
+
+	ShapeFlags_Type flags;
+	if (FadeStage < 4) {
+		flags = ShapeFlags_Type(ShapeFlags | FadeStages[FadeStage]);
+	} else {
+		flags = ShapeFlags_Type(ShapeFlags | FadeStages[3]);
+	}
+
+	Draw_Shape(*surface, *Drawer, (ShapeSet *)Shape, CurFrame, Point2D(XPos, YPos), surface->Get_Rect(), flags);
+}
+
+
+/// <summary>
+/// Creates an anim that fades a single shape frame into place.
+/// Unlike its fading parent the shape does not animate -- one frame is faded up and then
+/// stamped onto the backdrop, so it becomes part of the scene rather than something drawn
+/// over it every pass.
+/// </summary>
+/// <param name="name">The name of the shape file to draw from.</param>
+/// <param name="drawer">The drawer to render the shape with.</param>
+/// <param name="rate">The delay in game frames between fade stages.</param>
+/// <param name="vector">The list of sibling anims to repair over this one.</param>
+/// <param name="persistent">Should the anim stay alive once the fade is done?</param>
+/// <param name="frame">The shape frame to fade into place.</param>
+MSOverlayAnim::MSOverlayAnim(Wstring const & name, int x, int y, ConvertClass * drawer, int rate, MS_ANIM_LIST * vector, bool persistent, unsigned frame, bool fade) :
+	MSFadeAnim(name, x, y, drawer, rate, SHAPE_NORMAL, vector),
+	Persistent(persistent)
+{
+	CurFrame = frame;
+	if (!fade) {
+		FadeStage = 4;
+	}
+}
+
+
+/// <summary>
+/// Destroys the overlay anim.
+/// </summary>
+MSOverlayAnim::~MSOverlayAnim(void)
+{
+}
+
+
+/// <summary>
+/// Advances the overlay's fade by one stage.
+/// Each pass draws the frame a little more solidly and asks the sibling anims to repair
+/// themselves over it. Once the fade is done the frame is stamped onto the backdrop, so
+/// it survives every restore that follows.
+/// </summary>
+/// <param name="rect">Filled in with the area disturbed, for the caller to update.</param>
+/// <returns>bool; Has the anim finished and become ready for deletion?</returns>
+bool MSOverlayAnim::Advance(Surface * surface, Rect & rect)
+{
+	if (Active == true && Timer == 0) {
+
+		Timer = Rate;
+
+		if (FadeStage < 4) {
+
+			rect = Shape->GetFrameBounds(CurFrame);
+			rect.X += XPos;
+			rect.Y += YPos;
+			if (ShapeFlags & SHAPE_CENTER) {
+				rect.X -= Shape->Get_Width() / 2;
+				rect.Y -= Shape->Get_Height() / 2;
+			}
+
+			surface->Blit_From(rect, *AlternateSurface, rect);
+
+			Draw_Shape(*surface, *Drawer, (ShapeSet *)Shape, CurFrame, Point2D(XPos, YPos), surface->Get_Rect(), ShapeFlags_Type(ShapeFlags | FadeStages[FadeStage < 3 ? FadeStage : 3]));
+
+			if (Anims != NULL) {
+				int my_id = Anims->ID(this);
+				for (int i = 0; i < Anims->Count(); i++) {
+					if (i != my_id) {
+						(*Anims)[i]->Redraw(surface, &rect);
+					}
+				}
+			}
+
+			if (++FadeStage >= 4) {
+				Draw_Shape(*AlternateSurface, *Drawer, (ShapeSet *)Shape, CurFrame, Point2D(XPos, YPos), surface->Get_Rect(), ShapeFlags_Type(ShapeFlags | SHAPE_WIN_REL));
+			}
+			return(!Persistent);
+		}
+
+		return(false);
+	}
+
+	rect.Set(0, 0, 0, 0);
+	return(false);
+}
+
+
+/// <summary>
+/// Draws the overlay in its current state.
+/// This routine is used when another anim has drawn over the area this one occupies. The
+/// shape is drawn at whatever translucency the fade has reached.
+/// </summary>
+/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
+void MSOverlayAnim::Redraw(Surface * surface, Rect const * rect)
+{
+	Rect shape_rect(0, 0, 0, 0);
+
+	if (Active) {
+
+		shape_rect = Shape->GetFrameBounds(CurFrame);
+		shape_rect.X += XPos;
+		shape_rect.Y += YPos;
+		if (ShapeFlags & SHAPE_CENTER) {
+			shape_rect.X -= Shape->Get_Width() / 2;
+			shape_rect.Y -= Shape->Get_Height() / 2;
+		}
+
+		if (rect != NULL) {
+			shape_rect = Intersect(*rect, shape_rect);
+			if (!shape_rect.Is_Valid()) {
+				return;
+			}
+		}
+
+		int fading_stage = FadeStage < 3 ? FadeStage : 3;
+		Draw_Shape(*surface, *Drawer, (ShapeSet *)Shape, CurFrame, Point2D(XPos, YPos), surface->Get_Rect(), ShapeFlags_Type(ShapeFlags | FadeStages[fading_stage]));
+	}
+}
+
+
+/// <summary>
+/// Restarts the overlay's fade from the beginning.
+/// </summary>
+void MSOverlayAnim::Restart(void)
+{
+	FadeStage = 0;
+}
+
+
+/// <summary>
+/// Sets the shape frame the overlay displays.
+/// The fade starts over from the beginning, so the new frame appears the same way the
+/// old one did.
+/// </summary>
+/// <param name="frame">The shape frame to fade into place, or a negative value to draw
+/// nothing at all.</param>
+void MSOverlayAnim::Set_Frame(int frame)
+{
+	FadeStage = 0;
+	CurFrame = frame;
+}
+
+
+/// <summary>
+/// Stamps the overlay onto the backdrop surface.
+/// This routine is used to make the overlay part of the scene, so that whatever is drawn
+/// over it afterwards can be repaired without losing it.
+/// </summary>
+void MSOverlayAnim::Restore(Rect const & rect)
+{
+	int fading_stage = FadeStage < 3 ? FadeStage : 3;
+
+	if (Active) {
+		Draw_Shape(*AlternateSurface, *Drawer, (ShapeSet *)Shape, CurFrame, Point2D(XPos, YPos), AlternateSurface->Get_Rect(), ShapeFlags_Type(ShapeFlags | FadeStages[fading_stage]));
+	}
+}
+
+
+/// <summary>
+/// Has the overlay finished fading into place?
+/// </summary>
+/// <returns>bool; Is the fade over, or is there nothing to fade?</returns>
+bool MSOverlayAnim::Has_Finished(void) const
+{
+	return(!(Active && FadeStage < 4));
+}
+
+
+/// <summary>
+/// Creates an anim that plays a Bink movie within the rectangle specified.
+/// The movie is opened at once and placed at the top left corner of the rectangle. An
+/// empty name gives an anim that plays nothing.
+/// </summary>
+/// <param name="name">The name of the movie file to play.</param>
+/// <param name="surface">The surface the movie frames are drawn to.</param>
+/// <param name="vector">The anim list whose other anims are redrawn over each new frame.</param>
+/// <param name="rect">The screen area the movie occupies.</param>
+/// <param name="held">Should the anim stay on the list once the movie has ended?</param>
+MSBinkAnim::MSBinkAnim(Wstring const & name, Surface * surface, MS_ANIM_LIST * vector, Rect const & rect, bool held) :
+	MSAnim(rect.X, rect.Y),
+	Player(NULL),
+	DrawSurface(surface),
+	Area(rect),
+	Anims(vector),
+	IsHeld(held)
+{
+	if (name.length() > 0) {
+		Player = new BinkHandle(name.text(), surface);
+		Player->Set_Position(rect.X, rect.Y);
+	}
+}
+
+
+/// <summary>
+/// Destroys the movie anim, closing the movie.
+/// </summary>
+MSBinkAnim::~MSBinkAnim(void)
+{
+	if (Player != NULL) {
+		delete Player;
+	}
+}
+
+
+/// <summary>
+/// Fetches the screen rectangle this movie occupies.
+/// </summary>
+/// <returns>Returns with the bounding rectangle the movie was created with.</returns>
+Rect MSBinkAnim::Get_Rect(void) const
+{
+	return(Area);
+}
+
+
+/// <summary>
+/// Checks to see if the movie has run out of frames.
+/// </summary>
+/// <returns>bool; Has the movie ended (or was there no movie at all)?</returns>
+bool MSBinkAnim::Has_Finished(void) const
+{
+	return(Player == NULL || Player->Is_Finished());
+}
+
+
+/// <summary>
+/// Shows the next frame of the movie once it is due.
+/// When a new frame has been drawn, the movie area is copied to the surface and the
+/// other anims of the list are redrawn over it.
+/// </summary>
+bool MSBinkAnim::Advance(Surface * surface, Rect & rect)
+{
+	if (surface == NULL) {
+		return(false);
+	}
+	if (Player == NULL) {
+		return(true);
+	}
+
+	if (!Player->Is_Finished() && Player->Render_Frame()) {
+		Redraw(surface, NULL);
+		rect = Area;
+		int my_id = Anims->ID(this);
+		for (int i = 0; i < Anims->Count(); i++) {
+			if (i != my_id) {
+				(*Anims)[i]->Redraw(surface, &Area);
+			}
+		}
+	}
+
+	return(Player->Is_Finished() && !IsHeld);
+}
+
+
+/// <summary>
+/// Copies the movie area onto the surface specified.
+/// This routine is used when another anim has drawn over the area the movie sits in.
+/// </summary>
+/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
+void MSBinkAnim::Redraw(Surface * surface, Rect const * rect)
+{
+	if (rect != NULL) {
+		Intersect(*rect, Area);
+	}
+	surface->Blit_From(Area, *AlternateSurface, Area);
+}
+
+
+/// <summary>
+/// Restores the movie area. Nothing need be done, as the next frame covers it anyway.
+/// </summary>
+void MSBinkAnim::Restore(Rect const & rect)
+{
+}
+
+
+/// <summary>
+/// Creates an anim that plays a VQA movie.
+/// The movie is centered on the surface handed over and plays at the current sound
+/// volume. A PCX picture sharing the movie's name is loaded alongside it where one
+/// exists, and serves as the still image the movie leaves behind when it ends.
+/// </summary>
+/// <param name="name">The name of the movie file to play.</param>
+/// <param name="surface">The surface the movie is played onto.</param>
+/// <param name="vector">The list of sibling anims to repair over the movie.</param>
+/// <param name="persistent">Should the anim stay alive after the movie has ended?</param>
+MSVQAnim::MSVQAnim(Wstring const & name, Surface * surface, MS_ANIM_LIST * vector, Rect const & rect, bool persistent) :
+	MSAnim(0, 0, false),
+	Anims(vector),
+	Movie(NULL),
+	TargetSurface(surface),
+	Background(NULL),
+	Persistent(persistent),
+	Done(false)
+{
+	if (name != (char const *)NULL && surface != NULL) {
+		Movie = Movie_Create(name.text(), surface, Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), int(Options.SoundVolume * 255.0), false);
+		if (Movie != NULL) {
+			Movie->InitialRect = Rect((surface->Get_Width() - VideoModeWidth) / 2, (surface->Get_Height() - VideoModeHeight) / 2, VideoModeWidth, VideoModeHeight);
+			Movie->StretchRect = rect;
+		}
+		Wstring token;
+		name.getToken(0, ".", token);
+		CCFileClass file(token + ".PCX");
+		if (file.Is_Available(0)) {
+			Background = Read_PCX_File(file);
+		}
+	}
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+MSVQAnim::MSVQAnim(Wstring const & name, Surface * surface, MS_ANIM_LIST * vector, bool persistent) :
+	MSAnim(0, 0, false),
+	Anims(vector),
+	Movie(NULL),
+	TargetSurface(surface),
+	Background(NULL),
+	Persistent(persistent),
+	Done(false)
+{
+	if (name != (char const *)NULL && surface != NULL) {
+		Movie = Movie_Create(name.text(), surface, Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), int(Options.SoundVolume * 255.0), false);
+		if (Movie != NULL) {
+			Movie->InitialRect = Rect((surface->Get_Width() - 640) / 2, (surface->Get_Height() - 400) / 2, 640, 400);
+			Movie->StretchRect = Rect((HiddenSurface->Get_Width() - 640) / 2, (HiddenSurface->Get_Height() - 400) / 2, 640, 400);
+		}
+		Wstring token;
+		name.getToken(0, ".", token);
+		CCFileClass file(token + ".PCX");
+		if (file.Is_Available(0)) {
+			Background = Read_PCX_File(file);
+		}
+	}
+}
+
+
+/// <summary>
+/// Destroys the movie anim.
+/// The movie is shut down and the still image loaded alongside it is released.
+/// </summary>
+MSVQAnim::~MSVQAnim(void)
+{
+	if (Background != NULL) {
+		delete Background;
+	}
+
+	if (Movie != NULL) {
+		Movie_Destroy(Movie);
+		delete Movie;
+	}
+}
+
+
+/// <summary>
+/// Advances the movie by one frame.
+/// Every frame that arrives is put up on the surface and the sibling anims are asked to
+/// repair themselves over it. When the movie runs out, the still image loaded alongside
+/// it takes its place so the screen is not left blank.
+/// </summary>
+/// <param name="rect">Filled in with the area disturbed, for the caller to update.</param>
+/// <returns>bool; Has the anim finished and become ready for deletion?</returns>
+bool MSVQAnim::Advance(Surface * surface, Rect & rect)
+{
+	if (Movie != NULL) {
+		bool is_done = false;
+		if (!Done) {
+			bool advanced = Movie_Advance_Frame(Movie, is_done);
+			if (advanced == true) {
+				Redraw(surface);
+				rect = Movie->StretchRect;
+
+				int my_id = Anims->ID(this);
+				for (int i = 0; i < Anims->Count(); i++) {
+					if (i != my_id) {
+						(*Anims)[i]->Redraw(surface, &Movie->StretchRect);
+					}
+				}
+			}
+
+			if (is_done == true) {
+				if (Background != NULL) {
+					TargetSurface->Blit_From(Movie->InitialRect, *Background, Background->Get_Rect());
+					Redraw(surface);
+					rect = Movie->StretchRect;
+
+					int my_id = Anims->ID(this);
+					for (int i = 0; i < Anims->Count(); i++) {
+						if (i != my_id) {
+							(*Anims)[i]->Redraw(surface, &Movie->StretchRect);
+						}
+					}
+				}
+			}
+		}
+
+		if (is_done) {
+			Done = is_done;
+		}
+	} else {
+		if (!Done) {
+			if (Background != NULL) {
+				Rect backdrop_rect = Background->Get_Rect();
+				TargetSurface->Blit_From(backdrop_rect, *Background, backdrop_rect);
+				Redraw(surface);
+				rect = backdrop_rect;
+
+				int my_id = Anims->ID(this);
+				for (int i = 0; i < Anims->Count(); i++) {
+					if (i != my_id) {
+						(*Anims)[i]->Redraw(surface, &backdrop_rect);
+					}
+				}
+			}
+		}
+		Done = true;
+	}
+
+	return(Done && !Persistent);
+}
+
+
+/// <summary>
+/// Draws the movie's latest frame onto the surface specified.
+/// This routine is used when another anim has drawn over the area the movie occupies.
+/// A movie that has already run out draws nothing.
+/// </summary>
+/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
+void MSVQAnim::Redraw(Surface * surface, const Rect * rect)
+{
+	if (Movie != NULL && !Done) {
+		if (rect == NULL || Intersect(*rect, Movie->StretchRect).Is_Valid()) {
+			surface->Blit_From(Movie->InitialRect, *AlternateSurface, Movie->StretchRect);
+		}
+	}
+}
+
+
+/// <summary>
+/// Restores the still image the finished movie left behind.
+/// This routine is used to put the movie's parting picture back onto the backdrop after
+/// something else has drawn over it.
+/// </summary>
+void MSVQAnim::Restore(const Rect & rect)
+{
+	if (Done && Movie != NULL && Background != NULL) {
+		TargetSurface->Blit_From(Movie->InitialRect, *Background, Background->Get_Rect());
+	}
+}
+
+
+/// <summary>
+/// Fetches the area the movie occupies on the screen.
+/// </summary>
+/// <returns>Returns with the movie's screen rectangle. An empty rectangle is returned
+/// when there is no movie to play.</returns>
+Rect MSVQAnim::Get_Rect(void) const
+{
+	static Rect _rect_none(0,0,0,0);
+	return(Movie != NULL ? Movie->StretchRect : _rect_none);
+}
+
+
+/// <summary>
+/// Has the movie finished playing?
+/// </summary>
+/// <returns>bool; Has the movie run to its end?</returns>
+bool MSVQAnim::Has_Finished(void) const
+{
+	return(Done);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+MSBitPrintAnim::MSBitPrintAnim(WideWstring const & text, Rect const & rect, bool flag) :
+	MSAnim(rect.X, rect.Y, true),
+	Text(text),
+	Area(rect),
+	IsFinished(false),
+	IsCentered(flag)
+{
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+MSBitPrintAnim::~MSBitPrintAnim(void)
+{
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+void MSBitPrintAnim::Set_Flag(bool flag)
+{
+	IsFinished = flag;
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+Rect MSBitPrintAnim::Get_Rect(void) const
+{
+	return(Area);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool MSBitPrintAnim::Has_Finished(void) const
+{
+	return(IsFinished);
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+bool MSBitPrintAnim::Advance(Surface * surface, Rect & rect)
+{
+	if (BitText::Instance != NULL && BitFont::Instance != NULL) {
+		LTRBStruct bounds = { Area.X, Area.Y, Area.X + Area.Width - 1, Area.Y + Area.Height - 1 };
+		BitFont::Instance->Set_Bounds(&bounds);
+		int alignment = IsCentered ? 1 : 0;
+		BitText::Instance->Draw_Text(BitFont::Instance, surface, Text.get(), Area.X, Area.Y,
+			Area.Width, Area.Height, alignment, 0, 0);
+	}
+	rect = Area;
+	return !IsFinished;
+}
+
+
+/// <summary>
+/// RA2
+/// </summary>
+void MSBitPrintAnim::Redraw(Surface * surface, Rect const * rect)
+{
+	if (BitText::Instance != NULL && BitFont::Instance != NULL) {
+		if (rect == NULL) rect = &Area;
+		LTRBStruct bounds = { rect->X, rect->Y, rect->X + rect->Width - 1, rect->Y + rect->Height - 1 };
+		BitFont::Instance->Set_Bounds(&bounds);
+		int alignment = IsCentered ? 1 : 0;
+		BitText::Instance->Draw_Text(BitFont::Instance, surface, Text.get(), Area.X, Area.Y,
+			Area.Width, Area.Height, alignment, 0, 0);
+	}
+}
+
+
+/// <summary>
+/// Creates a text printing anim from a string table entry.
+/// The text is typed out a character at a time within the area specified. Use this
+/// version when the words come from the game's string table rather than from code.
+/// </summary>
+/// <param name="text">The string table identifier of the text to print.</param>
+/// <param name="font">The font to print the text with.</param>
+/// <param name="rect">The area to center and clip the text within.</param>
+/// <param name="start_delay">The delay in game frames before printing begins.</param>
+/// <param name="print_delay">The delay in game frames between characters.</param>
+/// <param name="fade_effect">Should the characters fade in as they are printed?</param>
+/// <param name="center">Should the text be centered within its area?</param>
+MSPrintAnim::MSPrintAnim(WideWstring const & text, int x, int y, MSFont * font, Rect const & rect, int start_delay, int print_delay, bool fade_effect, bool center) :
+	MSAnim(x, y, true),
+	Text(text),
+	LineStart(0),
+	PrintedCharCount(start_delay),
+	CompletionCount(0),
+	PrintDelay(print_delay),
+	FadeEffect(fade_effect),
+	Font(font),
+	Transient(false),
+	Centered(center),
+	Offset(0)
+{
+	Timer = start_delay;
+	Set_Dimensions(rect);
+	if (center) {
+		int font_width = Font->Get_Font_Width();
+		int width = 0;
+		for (int i = 0; Text.getChar(i) != 0 && Text.getChar(i) != '\n'; i++) {
+			width += Font->Get_Character_Width(Text.getChar(i));
+		}
+		Offset = (Area.Width - width - font_width) / 2;
+	}
+}
+
+
+/// <summary>
+/// Establishes the rectangle the text will print within.
+/// The string is measured with its font and the result is centered inside the area
+/// handed over, then clipped to it. An invalid area leaves the text unclipped at the
+/// anim's own position.
+/// </summary>
+/// <param name="rect">The area to center and clip the text within.</param>
+void MSPrintAnim::Set_Dimensions(Rect const & rect)
+{
+	if (rect.Is_Valid()) {
+		Font->Get_String_Rect(Text.get(), Area);
+
+		XPos += (rect.Width - Area.Width) / 2;
+		YPos += (rect.Height - (rect.Height / Font->Get_Font_Height() * Font->Get_Font_Height())) / 2;
+
+		Area.X += XPos;
+		Area.Y += YPos;
+
+		Area = Intersect(rect, Area);
+		XPos += Font->Get_Font_Width() / 2;
+	} else {
+		Font->Get_String_Rect(Text.get(), Area);
+		Area.X = XPos;
+		Area.Y = YPos;
+	}
+}
+
+
+/// <summary>
+/// Wraps a string to the line width given.
+/// Spaces are turned into line breaks, in place, so that no line runs wider than the
+/// width specified. Use the buffer aware version instead when the text may hold a
+/// word too long to fit a line of its own.
+/// </summary>
+/// <param name="string">The text to wrap; line breaks are inserted in place.</param>
+/// <param name="font">The font the text will be printed with.</param>
+/// <param name="line_width">The width available for a single line, in pixels.</param>
+/// <returns>Returns with the width of the widest line, in pixels.</returns>
+int MSPrintAnim::Word_Wrap(WideWstring & string, MSFont * font, int line_width)
+{
+	int max_width = 0;
+
+	if (string == (wchar_t const *)NULL || font == NULL || line_width <= font->Get_Font_Width()) {
+		return(0);
+	}
+
+	line_width -= font->Get_Font_Width();
+	unsigned index = 0;
+
+	while (string.getChar(index) != 0) {
+		int current_width = 0;
+		unsigned start = index;
+
+		while (current_width < line_width && string.getChar(index) != 0 && string.getChar(index) != '\n' && string.getChar(index) != '@') {
+			current_width += font->Get_Character_Width(string.getChar(index++));
+		}
+
+		if (current_width >= line_width) {
+			while (string.getChar(index) != 0 && string.getChar(index) != ' ' && string.getChar(index) != '\n' && index != start) {
+				index--;
+				current_width -= font->Get_Character_Width(string.getChar(index));
+			}
+		}
+
+		if (index == start) {
+			while (current_width < line_width && string.getChar(index) != 0 && string.getChar(index) != ' ' && string.getChar(index) != '\n' && string.getChar(index) != '@' && string.getChar(index) != '-') {
+				current_width += font->Get_Character_Width(string.getChar(index++));
+			}
+
+			if (current_width < line_width) {
+				WideWstring head(string);
+				head.truncate(++index);
+				WideWstring tail(string);
+				tail.remove(0, index);
+				string = head + WideWstring(L"\n") + tail;
+			} else {
+				current_width -= font->Get_Character_Width(string.getChar(index));
+				WideWstring head(string);
+				head.truncate(index);
+				WideWstring tail(string);
+				tail.remove(0, index);
+				string = head + WideWstring(L"\n") + tail;
+			}
+		}
+
+		if (current_width > max_width) {
+			max_width = current_width;
+		}
+
+		if (string.getChar(index) != 0) {
+			string.set('\n', index++);
+		}
+	}
+
+	return(max_width);
+}
+
+
+/// <summary>
+/// Breaks a string into pages of the height specified.
+/// The line breaks that fall on a page boundary are turned into form feeds, in place,
+/// so that the printing code knows where to pause.
+/// </summary>
+/// <param name="string">The text to paginate; modified in place.</param>
+/// <param name="font">The font the text will be printed with.</param>
+/// <param name="page_height">The height of a single page, in pixels.</param>
+/// <returns>Returns with the number of page breaks inserted.</returns>
+/// <remarks>The string must already be wrapped; this routine only breaks at a newline.</remarks>
+int MSPrintAnim::Paginate(WideWstring & string, MSFont * font, int page_height)
+{
+	if (string == (wchar_t const *)NULL || font == NULL || page_height < font->Get_Font_Height()) {
+		return(0);
+	}
+
+	unsigned index = 0;
+	int overflow_count = 0;
+	int current_height = 0;
+
+	while (string.getChar(index) != 0) {
+		while (string.getChar(index) != 0 && string.getChar(index) != '\n') {
+			index++;
+		}
+
+		if (string.getChar(index) != '\n') {
+			current_height += font->Get_Font_Height();
+			if (current_height >= page_height) {
+				current_height = 0;
+				overflow_count++;
+				string.set('\f', index);
+			}
+			index++;
+		}
+	}
+
+	return(overflow_count);
+}
+
+
+/// <summary>
+/// Types out one more character of the text.
+/// This routine prints the string a character at a time, trailing a short fade behind
+/// the newest ones so the text appears to arrive over a teletype. When the text runs
+/// past the bottom of its rectangle the topmost line is dropped and printing carries
+/// on below.
+/// </summary>
+/// <param name="rect">Filled in with the region the text occupies.</param>
+/// <returns>bool; Should this anim be removed from the list?</returns>
+bool MSPrintAnim::Advance(Surface * surface, Rect & rect)
+{
+	rect.Set(0, 0, 0, 0);
+
+	if (Timer != 0) return(false);
+
+	if (Active != true) return(false);
+
+	Timer = PrintDelay;
+
+	if (PrintedCharCount > Text.length() && CompletionCount > 2) {
+		return(!Transient);
+	}
+
+	if (FadeEffect == true) {
+		surface->Blit_From(Area, *AlternateSurface, Area);
+	}
+
+	int x = XPos;
+	bool should_center = Centered;
+	int y = YPos;
+
+	for (unsigned char_index = LineStart; char_index <= PrintedCharCount; char_index++) {
+		wchar_t ch = Text.get(char_index);
+		if (ch == 0) {
+			CompletionCount++;
+			break;
+		}
+
+		if (should_center) {
+			WideWstring rest(Text);
+			rest.remove(0, char_index);
+			int font_width = Font->Get_Font_Width();
+			int i = 0;
+			int string_width = 0;
+			for (; rest.getChar(i) != 0 && rest.getChar(i) != '\n'; i++) {
+				string_width += Font->Get_Character_Width(rest.getChar(i));
+			}
+			Offset = (Area.Width - string_width - font_width) / 2;
+			x += Offset;
+			should_center = false;
+		}
+
+		if (ch == '\n') {
+			x = XPos;
+			should_center = Centered;
+			y += Font->Get_Font_Height();
+
+			if (y + Font->Get_Font_Height() - YPos > Area.Height) {
+				unsigned next_line_start = LineStart;
+				while (Text.getChar(next_line_start) != 0 && Text.getChar(next_line_start) != '\n') {
+					next_line_start++;
+				}
+				if (Text.getChar(next_line_start) == '\n') {
+					next_line_start++;
+				}
+				LineStart = next_line_start;
+				break;
+			}
+		} else {
+			Font->Draw_Character(surface, ch, x, y, (FadeEffect == false || PrintedCharCount - char_index >= 2) ? 2 : (PrintedCharCount - char_index), true);
+			x += Font->Get_Character_Width(ch);
+		}
+	}
+
+	rect = Area;
+	PrintedCharCount++;
+
+	return(false);
+}
+
+
+/// <summary>
+/// Draws the text that has been typed out so far.
+/// This routine is used to repair the anim after something has drawn over it. It
+/// gives up rather than print past the bottom edge of the surface.
+/// </summary>
+/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
+void MSPrintAnim::Redraw(Surface * surface, Rect const * rect)
+{
+	if (rect == NULL || Intersect(*rect, Area).Is_Valid()) {
+		int x = XPos;
+		bool should_center = Centered;
+		int y = YPos;
+
+		unsigned printed = Get_Printed_Char_Count();
+		unsigned end = MIN(printed, Text.length());
+
+		for (unsigned char_index = LineStart; char_index < end; char_index++) {
+			if (Text.getChar(char_index) == '\n') {
+				x = XPos;
+				should_center = Centered;
+				y += Font->Get_Font_Height();
+				if (y + Font->Get_Font_Height() >= surface->Get_Height()) {
+					return;
+				}
+			} else {
+				if (should_center) {
+					WideWstring rest(Text);
+					rest.remove(0, char_index);
+					int i = 0;
+					int font_width = Font->Get_Font_Width();
+					int string_width = 0;
+					for (; rest.getChar(i) != 0 && rest.getChar(i) != '\n'; i++) {
+						string_width += Font->Get_Character_Width(rest.getChar(i));
+					}
+					Offset = (Area.Width - string_width - font_width) / 2;
+					x += Offset;
+					should_center = false;
+				}
+				Font->Draw_Character(surface, Text.getChar(char_index), x, y, 2, true);
+				x += Font->Get_Character_Width(Text.getChar(char_index));
+			}
+		}
+	}
+}
+
+
+/// <summary>
+/// Brings up the next line of text.
+/// Where the base class types the string out a character at a time, this routine puts
+/// up a whole line at once and fades it in. A bleep sounds as each line lands, and
+/// again when the last of the string has been printed.
+/// </summary>
+/// <param name="rect">Filled in with the region the current line occupies.</param>
+/// <returns>bool; Has the whole string been printed?</returns>
+bool MSWordAnim::Advance(Surface * surface, Rect & rect)
+{
+	if (Timer != 0 || Active != true) {
+		rect.Set(0, 0, 0, 0);
+		return(false);
+	}
+
+	Timer = PrintDelay;
+
+	if (LineStart >= Text.length()) {
+		Play_Named_Sound("bleep1", int(Options.SoundVolume * 64.0f));
+		return(true);
+	}
+
+	if (FadeEffect == true && LineRect.Is_Valid()) {
+		surface->Blit_From(LineRect, *AlternateSurface, LineRect);
+	}
+
+	int x = XPos;
+
+	if (Centered) {
+		x += Offset;
+	}
+
+	unsigned line_end_index = LineStart;
+	wchar_t character = Text.getChar(line_end_index++);
+	while (character != '\n' && character != 0) {
+		Font->Draw_Character(surface, character, x, LineYPos, PrintedCharCount, false);
+		x += Font->Get_Character_Width(character);
+		character = Text.getChar(line_end_index++);
+	}
+
+	rect.Set(Area.X, LineYPos, Area.Width, Font->Get_Font_Height());
+
+	if (PrintedCharCount == 2) {
+		LineRect.Set(0, 0, 0, 0);
+		LineStart = line_end_index;
+		if (character == '\n') {
+			Play_Named_Sound("bleep1", int(Options.SoundVolume * 64.0f));
+			LineYPos += Font->Get_Font_Height();
+		}
+	} else {
+		LineRect = rect;
+	}
+
+	if (FadeEffect == true) {
+		PrintedCharCount++;
+		if (PrintedCharCount > 2) {
+			PrintedCharCount = 0;
+		}
+		return(false);
+	}
+
+	return(false);
+}
+
+
+/// <summary>
+/// Fetches the screen rectangle the text prints within.
+/// </summary>
+/// <returns>Returns with the bounding rectangle the text was fitted to.</returns>
+Rect MSPrintAnim::Get_Rect(void) const
+{
+	return(Area);
+}
+
+
+/// <summary>
+/// Sets whether the text is a transient message.
+/// A transient anim reports itself finished once its string has been printed, which
+/// lets the owning screen decide when to retire it.
+/// </summary>
+void MSPrintAnim::Set_Transient(bool transient)
+{
+	if (transient != Transient) {
+		Transient = transient;
+	}
+}
+
+
+/// <summary>
+/// Has the text finished printing itself?
+/// Only a transient anim ever reports itself finished, and only once the whole string
+/// has been typed out and the trailing fade has run its course.
+/// </summary>
+/// <returns>bool; Is the anim done with the screen?</returns>
+bool MSPrintAnim::Has_Finished(void) const
+{
+	return(Transient && PrintedCharCount > Text.length() && CompletionCount > 2);
+}
+
+
+/// <summary>
+/// Determines the pixel width of a single line of text.
+/// Measuring stops at the first newline, so the width returned is that of the line
+/// beginning at the character handed over. This routine is used to center a line.
+/// </summary>
+/// <param name="str">Pointer to the first character of the line to measure.</param>
+/// <returns>Returns with the width of the line in pixels.</returns>
+int MSPrintAnim::Get_Line_Width(WideWstring const & str) const
+{
+	int i = 0;
+	int width = 0;
+	for (; str.getChar(i) != 0 && str.getChar(i) != '\n'; i++) {
+		width += Font->Get_Character_Width(str.getChar(i));
+	}
+	return(width);
+}
+
+
+/// <summary>
+/// Draws the lines of text that have already been printed.
+/// This routine is used to repair the anim after something has drawn over it. Only
+/// the completed lines are put back -- the line currently being brought up is left to
+/// the next advance.
+/// </summary>
+/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
+void MSWordAnim::Redraw(Surface * surface, Rect const * rect)
+{
+	if (rect == NULL || Intersect(*rect, Area).Is_Valid()) {
+		int x = XPos;
+		int y = YPos;
+
+		unsigned end = LineStart;
+
+		for (unsigned char_index = 0; char_index < end; char_index++) {
+			if (Text.getChar(char_index) == '\n') {
+				x = XPos;
+				y += Font->Get_Font_Height();
+				if (y + Font->Get_Font_Height() >= surface->Get_Height()) {
+					return;
+				}
+			} else {
+				Font->Draw_Character(surface, Text.getChar(char_index), x, y, 2, true);
+				x += Font->Get_Character_Width(Text.getChar(char_index));
+			}
+		}
+	}
+}
+
+
+/// <summary>
+/// Creates a PCX image anim centered on the screen.
+/// The artwork is loaded from the file matching the name given and placed in the
+/// middle of the alternate surface.
+/// </summary>
+/// <param name="name">Name of the artwork file; the extension is replaced with ".PCX".</param>
+/// <param name="vector">The anim list this anim belongs to.</param>
+MSPCXAnim::MSPCXAnim(Wstring const & name, MS_ANIM_LIST * vector, bool transient) :
+	MSAnim(0, 0, false),
+	TargetSurface(AlternateSurface),
+	Anims(vector),
+	Image(NULL),
+	Transient(transient),
+	Drawn(false),
+	Area(0, 0, 0, 0)
+{
+	Active = true;
+
+	if (name != (char const *)NULL) {
+		Wstring token;
+		name.getToken(0, ".", token);
+		CCFileClass file(token + ".PCX");
+		if (file.Is_Available(0)) {
+			Image = Read_PCX_File(file);
+			if (Image != NULL) {
+				Area = Image->Get_Rect();
+				Rect surface_rect = TargetSurface->Get_Rect();
+				Area.X += (surface_rect.Width - Area.Width) / 2;
+				Area.Y += (surface_rect.Height - Area.Height) / 2;
+			}
+		}
+	}
+}
+
+
+/// <summary>
+/// Creates a PCX image anim at an explicit screen position.
+/// The artwork is loaded from the file matching the name given. Use this constructor
+/// when the image must land somewhere other than the middle of the screen.
+/// </summary>
+/// <param name="name">Name of the artwork file; the extension is replaced with ".PCX".</param>
+/// <param name="vector">The anim list this anim belongs to.</param>
+MSPCXAnim::MSPCXAnim(Wstring const & name, MS_ANIM_LIST * vector, Point2D const & position, bool transient) :
+	MSAnim(0, 0, false),
+	TargetSurface(AlternateSurface),
+	Anims(vector),
+	Image(NULL),
+	Transient(transient),
+	Drawn(false),
+	Area(0, 0, 0, 0)
+{
+	Active = true;
+
+	if (name != (char const *)NULL) {
+		Wstring token;
+		name.getToken(0, ".", token);
+		CCFileClass file(token + ".PCX");
+		if (file.Is_Available(0)) {
+			Image = Read_PCX_File(file);
+			if (Image != NULL) {
+				Area = Image->Get_Rect();
+				Area.X = position.X;
+				Area.Y = position.Y;
+				TargetSurface->Get_Rect();
+			}
+		}
+	}
+}
+
+
+/// <summary>
+/// Destroys the anim and frees the image it loaded.
+/// </summary>
+MSPCXAnim::~MSPCXAnim(void)
+{
+	if (Image) {
+		delete Image;
+	}
+}
+
+
+/// <summary>
+/// Puts the PCX image up and lets the other anims repair themselves.
+/// The artwork is drawn just the once. Every other anim on the list is then asked to
+/// redraw over the region the image has covered.
+/// </summary>
+/// <param name="rect">Filled in with the region the image occupies.</param>
+/// <returns>bool; Should this anim be removed from the list?</returns>
+bool MSPCXAnim::Advance(Surface * surface, Rect & rect)
+{
+	if (!Drawn) {
+		if (Active) {
+			if (Image != NULL) {
+				TargetSurface->Blit_From(Area, *Image, Image->Get_Rect());
+				Redraw(surface);
+
+				Rect rect2 = Area;
+				rect = rect2;
+
+				int my_id = Anims->ID(this);
+				for (int i = 0; i < Anims->Count(); i++) {
+					if (i != my_id) {
+						(*Anims)[i]->Redraw(surface, &rect2);
+					}
+				}
+			}
+			Drawn = true;
+		}
+	}
+
+	return(Drawn && !Transient);
+}
+
+
+/// <summary>
+/// Draws the PCX image onto the surface specified.
+/// The artwork is only put up while the anim is still pending; once it has been
+/// committed to its backing surface this routine leaves the screen alone.
+/// </summary>
+/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
+void MSPCXAnim::Redraw(Surface * surface, Rect const * rect)
+{
+	if (Image != NULL && !Drawn && Active) {
+		if (rect == NULL || Intersect(*rect, Area).Is_Valid()) {
+			surface->Blit_From(Area, *Image, Image->Get_Rect());
+		}
+	}
+}
+
+
+/// <summary>
+/// Restores the PCX image to the backing surface.
+/// This routine is called when something else has covered the artwork and the screen
+/// needs it put back.
+/// </summary>
+void MSPCXAnim::Restore(Rect const & rect)
+{
+	if (Image != NULL && Active) {
+		TargetSurface->Blit_From(Area, *Image, Image->Get_Rect());
+	}
+}
+
+
+/// <summary>
+/// Fetches the screen rectangle this image occupies.
+/// </summary>
+/// <returns>Returns with the destination rectangle of the PCX image.</returns>
+Rect MSPCXAnim::Get_Rect(void) const
+{
+	return(Area);
+}
+
+
+/// <summary>
+/// Determines if the image has been put up on the screen.
+/// </summary>
+/// <returns>bool; Has the image been drawn?</returns>
+bool MSPCXAnim::Has_Finished(void) const
+{
+	return(Drawn);
+}
+
+
+/// <summary>
+/// Creates a text printing anim from the string handed over.
+/// The text is typed out a character at a time within the area specified. Use this
+/// version for text assembled in code rather than pulled from the string table.
+/// </summary>
+/// <param name="string">The text to print.</param>
+/// <param name="font">The font to print the text with.</param>
+/// <param name="rect">The area to center and clip the text within.</param>
+/// <param name="start_delay">The delay in game frames before printing begins.</param>
+/// <param name="print_delay">The delay in game frames between characters.</param>
+/// <param name="fade_effect">Should the characters fade in as they are printed?</param>
+/// <param name="center">Should the text be centered within its area?</param>
+
+
+
+/// <summary>
+/// Wraps a string to the line width given, splitting long words if it must.
+/// This is the buffer aware version of the word wrap routine. A word too long to fit
+/// a line of its own is broken across two lines, which lengthens the string -- hence
+/// the buffer size that the other version does without.
+/// </summary>
+/// <param name="string">The text to wrap; line breaks are inserted in place.</param>
+/// <param name="length">The size of the buffer holding the string.</param>
+/// <param name="font">The font the text will be printed with.</param>
+/// <param name="line_width">The width available for a single line, in pixels.</param>
+/// <returns>Returns with the width of the widest line, in pixels.</returns>
+
+
+
+/// <summary>
+/// Sets the enabled state of the button.
+/// A disabled button draws itself with the grayed artwork and ignores its pressed
+/// state entirely.
+
+
+
+/// <summary>
+/// Draws the button's caption text.
+/// The text shifts down and to the right while the button is showing its depressed
+/// artwork, so that the label appears to sink along with it.
+
+
+
+/// <summary>
+/// Draws the button artwork onto the surface specified.
+/// The button is assembled from cached artwork pieces chosen to suit its pressed and
+/// enabled states, and the caption is printed on top of the result.
+
+
+
+/// <summary>
+/// Sets the pressed state of the button.
+/// The button picks up the matching artwork the next time it is advanced or redrawn,
+/// not immediately.
+
+

@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Allied 1 (ALL01T, Lone Guardian) won through the step server (ra2/tools/ra2_step.py), replayed by
+# ra2/tests/ra2_campaign.py. Inputs and ticks only: '<tick> <command>', ticks from the scenario's first loop frame;
+# @^<n> is an object id, @=x,y a cell, @tab/@cameo the sidebar. No game-event shortcut was used.
+# Re-recorded by lane P35 with the frame clock (the MissionControl[MISSION_NONE] row, ra2/fixups.json): lane P21's
+# commands to tick 6,383 (the barracks, GIs, the engineer's capture of the tanks, the bridge), then the three tanks on
+# the V3s and sentry guns, the GIs up in support, and Tanya's C4 on the base. Lane P21's recording won at tick 11,007.
+# ALL01T.MAP: ticks are loop frames from the scenario's first
+# frame clock: the game's clock advances 16 ms a loop frame
+900 look 60 101
+901 input click @^1018554
+926 look 61 91
+927 input click @^1018524
+1332 look 64 91
+1333 input click @^1018527
+1453 look 64 91
+1454 input click @^1018527
+1514 look 67 90
+1515 input click @^1018533
+1635 look 67 90
+1636 input click @^1018533
+1696 look 58 90
+1697 input click @^1018530
+1877 look 58 90
+1878 input click @^1018530
+1938 save A1OBJ1.SAV
+1938 look 66 38
+1941 input click @=66,38
+3766 save A1FORT.SAV
+3766 look 72 40
+3768 input click @tab=0
+3783 input click @cameo=GAPILE
+4103 input click @cameo=GAPILE
+4118 input click @=72,42
+4158 input click @tab=2
+4173 input click @cameo=ENGINEER
+4185 input click @cameo=E1
+4197 input click @cameo=E1
+4209 input click @cameo=E1
+4221 input click @cameo=E1
+4233 input click @cameo=E1
+4245 input click @cameo=E1
+4257 look 66 38
+4258 input click @^1018554
+4283 look 62 23
+4286 input click @=62,23
+4761 save A1TANKS.SAV
+4761 look 72 44
+4762 input click @^1023817
+4787 look 80 48
+4788 input click @^1018617
+5213 save A1BRIDGE.SAV
+5213 look 55 18
+5216 input click @^1018542
+5241 input key T
+5251 look 62 30
+5254 input click @=62,30
+5399 look 70 38
+5402 input click @=70,38
+5607 look 81 42
+5610 input click @=81,42
+5755 look 82 55
+5758 input click @=82,55
+6383 save A1ACROSS.SAV
+6383 look 77 58
+6383 look 77 58
+6383 input click @^1024324
+6483 look 77 63
+6483 input click @^1024429
+6633 look 92 56
+6633 input click @^1024122
+6833 look 97 56
+6833 input click @^1024216
+7033 look 93 63
+7033 input click @^1018654
+7283 look 95 63
+7283 input click @^1018655
+7533 look 90 66
+7533 input click @^1018646
+7983 look 71 43
+7983 input drag @=69,40 @=74,46
+7993 input ldown @=69,40
+7993 input +3 move @=71,43
+7993 input +6 move @=74,46
+7993 input +9 lup @=74,46
+8007 input key T
+8017 look 89 61
+8017 input click @=89,61
+8417 look 93 62
+8417 input click @^1018544
+8423 input key T
+8429 input click @=88,57
+8629 look 62 23
+8629 input click @^1018554
+8633 look 88 58
+8633 input click @=88,58
+8933 look 62 23
+8933 input click @^1018554
+8945 look 88 58
+8945 input click @=88,58
+9245 look 62 23
+9245 input click @^1018554
+9257 look 85 55
+9257 input click @=85,55
+9269 look 87 57
+9269 input click @=87,57
+10369 look 95 69
+10369 input click @^1018641
+10769 look 85 78
+10769 input click @^1018700
+11169 look 85 83
+11169 input click @^1018703
+11569 look 85 83
+11569 input click @^1018703
+11869 look 85 78
+11869 input click @^1018700
+12269 look 92 78
+12269 input click @^1018832
+12449 look 97 76
+12449 input click @^1018829
+12929 look 97 76
+12929 input click @^1018829
+12989 look 91 73
+12989 input click @^1018653
+13229 look 99 67
+13229 input click @^1018650
+13529 look 99 70
+13529 input click @^1018647
+13871 # game over: won
