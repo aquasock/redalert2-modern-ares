@@ -117,6 +117,7 @@ Topic IDs are the `record_id` prefix. An entry reserves a name; it does not clai
 | Why does a missing surface buffer become a small non-null pointer? | GAME | GAME-009 |
 | Why does a YR skirmish crash as soon as it starts loading? | GAME | GAME-015 |
 | How does VERA20K differ from this port? | GAME | GAME-016 |
+| Why does the Skirmish country description stop typing until the mouse moves? | GAME | GAME-017 |
 | The picture stops updating but the game keeps playing, in fullscreen | GAME | GAME-010 |
 | Why does the YR minimap take no click? | GAME | GAME-011 |
 | Why does a YR save with a bullet in flight fail to load (SIGFPE, id `0x200000000`)? | GAME | GAME-012 |
@@ -198,6 +199,7 @@ HOST-013: "the port passed SDL focus reports to the game, which stops the frame 
 
 GAME-015: "a YR skirmish started in any game mode but Battle crashed on its loading screen: LoadProgressMgr::Draw asks the co-op campaign table for the scenario and reads entry->Text48 without testing the answer, so a non-co-op map dereferences address 0x70; vt_entry_08 is true for every mode but MultiplayerBattle and the mode comes from [Skirmish] GameMode in RA2MD.ini; fixed in yr/fixups.json with a null test"
 GAME-016: "VERA20K (YuriPlanet/vera20k) is an independent from-scratch Rust reimplementation of Yuri's Revenge, not a fork of this project and sharing no code with the redalert2-decomp/ra2-decomp C++ trees; it reads the player's retail YR data, separates simulation/rendering/application in Rust, reports skirmish/LAN/online working and campaigns unfinished as of v0.5.0 (2026-12-13), and adds features such as formation orders, terrain deformation, a Red Alert 2 mode, Wasm mod modules, partial Ares/Phobos/Kratos/NPatch support, HD art packs and translations; GPL-3.0 with additional terms; Windows, macOS (arm64/x64), Linux, Android via vera20k-shell, Wasm preview and unofficial Switch/HarmonyOS ports"
+GAME-017: "the skirmish setup status line (owner-draw static 0x695, window id 1685) is a typewriter static: WM_USER+238 starts SetTimer(window, 0, 15 ms) and each WM_PAINT reveals 3 more characters (StaticTextRevealStep); OwnerDraw::DefaultHandler (YR ownrdraw.cpp:5650) and Control_Proc (RA2 ownrdraw.cpp:5629) set forward = FALSE for WM_TIMER as well as OD_GETTIPTEXT/OD_GETCELLTIP, so while a combo drop list (topwindow) was open the static got no WM_TIMER and advanced only on mouse moves; fixed in yr/fixups.json and ra2/fixups.json by dropping WM_TIMER from that test"
 GAME-010: "in fullscreen, Restore_Surface refuses every Lock while GameInFocus is false, so losing focus stops every blit while the simulation runs on; the gate is dropped in yr/fixups.json (P110) because the host presents regardless of focus; the code fact is VERIFIED, but this is NOT the owner's still-picture freeze, which recurs while focused (entry 60, revised)"
 OBJ-001: "ld/lld synthesise __start_<name>/__stop_<name> only when <name> is a valid C identifier; a section named .rb_initarr gets no such symbols, one named ra2_initarr does"
 OBJ-002: "ld.so runs DT_INIT_ARRAY, built by lld from input sections named .init_array; renaming the section in the object's section-name string table removes it from that array and the linker keeps it in link order as an ordinary section"
@@ -672,6 +674,20 @@ Records are grouped in the order of the topic catalog, and numbered within each 
     - "YuriPlanet/vera20k LEGAL.md: GPLv3 with additional terms and branding restrictions"
   verification: "**Read directly from the online repository on 2026-12-14; not built or run on this machine.** The README, Cargo.toml, LEGAL.md and repository metadata were fetched from GitHub with the local tools and agree on the description, Rust workspace layout, feature list, platform list and licence. The statement that skirmish, LAN, online play and campaign maturity are as described rests on the project's own README and release notes; this project has not compared VERA20K's behaviour with this port or built its code. Marked SOURCED rather than VERIFIED because it was not confirmed on this project's own hardware."
 
+- record_id: GAME-017
+  kind: GAME
+  topic_id: GAME
+  title: "The Skirmish setup typewriter status line advances only on mouse moves while a country drop list is open"
+  status: VERIFIED
+  verified_date: 2026-12-16
+  statement: "The Skirmish setup's bottom status line is the owner-draw static control 0x695 (window id 1685) drawn in typewriter mode (`StaticDrawMode == 1`). `WM_USER + 238` (`0xEE`) sets `StaticTextRevealCount = 1` and calls `SetTimer(window, 0, StaticTextRevealDelay, NULL)` (15 ms from `FUN_00600CA0`); each `WM_PAINT` draws the text up to `StaticTextRevealCount` and adds `StaticTextRevealStep` (3, `FUN_006015E0`) until `wcslen(text) + StaticColorAdjust + 1`, then kills the timer (`vendor/ra2-decomp/src/ownrdraw.cpp:11644-11669`, `:11785-11791`). `OwnerDraw::DefaultHandler` (`vendor/ra2-decomp/src/ownrdraw.cpp:5568`) and RA2's `Control_Proc` (`vendor/ra2-rebuild/src/ownrdraw.cpp`) filter every message for a window not under `topwindow`, which while a combo box's drop list is open is the drop list: `if (message == OD_GETTIPTEXT || message == WM_TIMER || message == OD_GETCELLTIP) { forward = FALSE; }` then `if (!allow && !forward) return(0);` (YR lines 5650-5656, RA2 5629-5635). For the static `allow` is false (its id is above 0 and its parent dialog is not the drop list), so `WM_TIMER` is dropped before `StaticHandler` sees it; mouse messages (`WM_MOUSEMOVE`..`WM_MBUTTONDBLCLK`) pass (`forward = TRUE`), and each move over the list re-sends the text and invalidates the static, giving one repaint and one reveal step."
+  consequence: "`yr/fixups.json` and `ra2/fixups.json` each gain one `src/ownrdraw.cpp` row dropping `|| message == WM_TIMER` from the condition, so the reveal timer reaches the static's own handler and the line finishes without pointer movement. The row's old and new text are identical in both trees (the YR and RA2 filters carry the same expression); the `why` names the respective function (`DefaultHandler` in YR, `Control_Proc` in RA2)."
+  sources:
+    - "vendor/ra2-decomp/src/ownrdraw.cpp:5568 (`OwnerDraw::DefaultHandler`), :5650-5656 (the filter), :11644-11669 (`WM_PAINT` typewriter reveal), :11785-11791 (`WM_USER + 238`)"
+    - "vendor/ra2-rebuild/src/ownrdraw.cpp:260 (`Control_Proc` declared), :5629 (the same filter)"
+    - "yr/fixups.json and ra2/fixups.json: the src/ownrdraw.cpp rows"
+  verification: "Reported by the owner in the native build: selecting a country in the Skirmish setup left the description part-typed until the mouse moved over the list. Reproduced in scripted YR and RA2 skirmish-setup runs with `RA2_NATIVE_MSG_LOG=2` and temporary timer logging in `port/src/user32.cpp` (reverted): a 15 ms timer on the static window `0x1c8` (id 1685); before the change the static got 150 `WM_TIMER` and 1 `WM_PAINT` after the last text set, after it 143 `WM_TIMER` and 144 `WM_PAINT` in the rebuilt `-modern` build, 149 and 150 in this Ares build, and 151 and 152 for RA2 at 1024x768. The owner played the rebuilt Ares build and confirmed the description now finishes on its own (core-log entry 2)."
+
 - record_id: GAME-014
   kind: GAME
   topic_id: GAME
@@ -1134,7 +1150,7 @@ Records are grouped in the order of the topic catalog, and numbered within each 
   status: VERIFIED
   verified_date: 2026-12-16
   statement: "In lastowl/redalert2-modern at mod-support `9f33889`, `platform/sdl/main.cpp` calls `app::copy_file` and `app::remove_tree` at eight sites (lines 555, 569, 579, 600, 604, 606, 613 and 620). `platform/sdl/app_mode.hpp` defines `namespace app` with `make_dirs`, `is_dir` and `is_file`, but `copy_file` and `remove_tree` are in `namespace gamefiles` in `platform/sdl/game_files.hpp` (lines 166 and 210), which `app_mode.hpp` includes. clang therefore rejects the file with `no member named 'copy_file' in namespace 'app'` and `no type named 'remove_tree' in namespace 'app'`."
-  consequence: "A Linux build needs the eight calls changed to `gamefiles::copy_file` and `gamefiles::remove_tree`; the local clone at `/run/media/vash/GIT/redalert2-modern-ares/redalert2-modern` carries that uncommitted edit and builds. A fresh clone of lastowl/redalert2-modern mod-support needs the same edit until it is fixed upstream."
+  consequence: "A Linux build needs the eight calls changed to `gamefiles::copy_file` and `gamefiles::remove_tree`; this repository's `platform/sdl/main.cpp` carries that edit (core-log entry 2) and builds. A fresh clone of lastowl/redalert2-modern mod-support needs the same edit until it is fixed upstream."
   sources:
     - "lastowl/redalert2-modern mod-support 9f33889: platform/sdl/main.cpp, platform/sdl/app_mode.hpp, platform/sdl/game_files.hpp"
   verification: "The first Linux build stopped in main.cpp with those errors; after the eight calls were changed the same build compiled and linked `ra2yr-native`, `ra2-engine.so` and `yr-engine.so` (core-log entry 1)."

@@ -2124,6 +2124,12 @@
    "old": "\t\tFindClose(handle);\n\t}\n}\n\n// FUNCTION: GAMEMD 0x0069A1F0",
    "new": "\t\tFindClose(handle);\n\t}\n\n\tvoid Yr_Mod_Add_Maps(DynamicVectorClass<MultiMission *> & scenarios);   // NATIVE (lane C16): glue/yr_game_mode.cpp\n\tYr_Mod_Add_Maps(Scenarios);\n}\n\n// FUNCTION: GAMEMD 0x0069A1F0",
    "why": "Native addition (lane C16, mod maps; not original behaviour): Read_Scenario_Descriptions 0x00699980 also lists the running mod's CnCNet client maps (its maps list's [MultiMaps], e.g. Red Resurrection's INI/MPMaps.ini and Maps/Standard/*.map, which its client hands the game one at a time as spawnmap.ini), in place of the game's own list when the mod has one (as its client offers only its maps); port/src/mod_game_mode.cpp ra2port_mod_map. Without a client list it drops a listed map that cannot be read (a mod's maps MIX replacing the stock one whose MISSIONSMD.PKT still names it), which otherwise stopped the skirmish with \"unable to read scenario\". Unchanged without a mod."
-  }
+  },
+{
+ "file": "src/ownrdraw.cpp",
+ "old": "\t\tif (message == OD_GETTIPTEXT || message == WM_TIMER || message == OD_GETCELLTIP) {\n\t\t\tforward = FALSE;\n\t\t}",
+ "new": "\t\tif (message == OD_GETTIPTEXT || message == OD_GETCELLTIP) {\n\t\t\tforward = FALSE;\n\t\t}",
+ "why": "The skirmish setup's bottom status line (control 0x695) stopped typing while a country combo's drop list was open: DefaultHandler (0x00610CA0) drops WM_TIMER for every window not under the open drop list (hwndarray), so the 0x695 static's 15 ms reveal timer was swallowed and the text advanced only on mouse moves over the list. WM_TIMER is no longer forced to forward = FALSE, so the typewriter's own timer reaches StaticHandler and the line finishes on its own. Found by the owner in the native build; same code and fix in the RA2 tree."
+}
  ]
 }

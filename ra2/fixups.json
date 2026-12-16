@@ -2253,6 +2253,12 @@
    "old": "\tint minimum = _vegetation_min[map_type];\n\tint maximum = _vegetation_max[map_type];",
    "new": "\tTypeList<int> const & minimums = RandomMapGen.RMGVegetationMinimums;\n\tTypeList<int> const & maximums = RandomMapGen.RMGVegetationMaximums;\n\tint minimum = map_type < minimums.Count() ? minimums[map_type] : 60;\n\tint maximum = map_type < maximums.Count() ? maximums[map_type] : 100;",
    "why": "In game.exe, Randomize_For_Map_Type reads 0xA6FFF0 and 0xA7000C. These are RandomMapGen (0xA6FD68) + 0x288 and + 0x2A4, the vector pointers of the lists Read_RMG_INI fills at +0x284 and +0x2A0. Use the stock RMG.INI values for missing entries and keep the original clamps and random draw."
-  }
+  },
+{
+ "file": "src/ownrdraw.cpp",
+ "old": "\t\tif (message == OD_GETTIPTEXT || message == WM_TIMER || message == OD_GETCELLTIP) {\n\t\t\tforward = FALSE;\n\t\t}",
+ "new": "\t\tif (message == OD_GETTIPTEXT || message == OD_GETCELLTIP) {\n\t\t\tforward = FALSE;\n\t\t}",
+ "why": "The skirmish setup's bottom status line (control 0x695) stopped typing while a country combo's drop list was open: Control_Proc (the owner-draw DefaultHandler in the RA2 tree) drops WM_TIMER for every window not under the open drop list (hwndarray), so the 0x695 static's 15 ms reveal timer was swallowed and the text advanced only on mouse moves over the list. WM_TIMER is no longer forced to forward = FALSE, so the typewriter's own timer reaches the static handler and the line finishes on its own. Found by the owner in the native build; same code and fix in the YR tree."
+}
  ]
 }

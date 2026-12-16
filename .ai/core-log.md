@@ -27,3 +27,35 @@ None.
 - User Test: NOT RUN
 
 ---
+
+## 2 COMMIT Unreleased 2026-12-16T11:50:35-07:00
+
+#### Coming From:
+
+Unreleased 0910355
+
+#### Purpose:
+
+Record the Skirmish setup typewriter fix committed to this tree and the move of the mod-support source tree into this repository's root.
+
+#### Outcome:
+
+This repository now holds the Yuri's Revenge Ares tree at its root: lastowl's `mod-support` branch at `9f33889` was merged into `main` as `6ac33a8` (357 commits of history, `.ai/` kept), and `ra2yr-ares` at `2bbe99de` was moved beside it at `/run/media/vash/GIT/ra2yr-ares` so `./build.sh linux-one -DRA2_WITH_ARES=ON` resolves `../ra2yr-ares`; a fresh configure and build from the root printed `-- Yuri's Revenge extension: /run/media/vash/GIT/ra2yr-ares` and built `build/linux-one/ra2yr-native`, `ra2-engine.so` and `yr-engine.so` (exit 0). The commit also carries the Linux compile fix in `platform/sdl/main.cpp` and the typewriter fix: the eight `app::copy_file` and `app::remove_tree` calls in `platform/sdl/main.cpp` changed to `gamefiles::copy_file` and `gamefiles::remove_tree` (`TOOL-014`), and one `src/ownrdraw.cpp` fixup row in `yr/fixups.json` and in `ra2/fixups.json` (`GAME-017`). The bug was the Skirmish setup status line (owner-draw static `0x695`, id 1685, typewriter mode) stopping partway until the mouse moved: `OwnerDraw::DefaultHandler` (YR `ownrdraw.cpp:5650`) and `Control_Proc` (RA2 `ownrdraw.cpp:5629`) forced `WM_TIMER` to `forward = FALSE` for windows not under `topwindow`, so while a combo box's drop list was open the static's 15 ms reveal timer was dropped and the text advanced only on mouse moves over the list. Evidence: scripted YR and RA2 skirmish-setup runs with `RA2_NATIVE_MSG_LOG=2` gave the static 150 `WM_TIMER` and 1 `WM_PAINT` after its last text set before the change, and 143/144 in the `-modern` build, 149/150 in this Ares build and 151/152 for RA2 at 1024x768 after it; the owner played the rebuilt Ares build with Mental Omega and reported the description now finishes typing on its own (2026-12-16). A core-syntax audit was performed: `.ai/core.md` is unchanged, entry 2 carries the six canonical sections in order ending with `---`, the log holds 2 entries against the 100-entry limit, and `.ai/core-reference.md` gained `GAME-017` with its routing row and fast-lookup line and revised `TOOL-014`.
+
+#### Next Steps:
+
+No work is pending on this defect; the owner continues testing Mental Omega on the Ares build, the `TOOL-015` `refinery_use_storage` harness cell flake stays open, and the `platform/sdl/main.cpp` compile fix remains uncommitted upstream.
+
+#### Files Modified:
+
+- platform/sdl/main.cpp
+- ra2/fixups.json
+- yr/fixups.json
+
+#### Status:
+
+- Build: PASS
+- Deployment: PASS
+- User Test: PASS
+
+---
