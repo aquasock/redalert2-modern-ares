@@ -1926,6 +1926,186 @@
    "old": "Swizzle_Pointer((void **)&unknown_18);",
    "new": "if (unknown_18 != 0) Swizzle_Pointer((void **)&unknown_18); // as Red Alert 2's lane P4 row (NATIVE: a 4-byte int here; Swizzle patches 8 bytes, unknown_18 and RefCount; a null field needs no remap)",
    "why": "Issue #10, Red Alert 2's lane P4 row carried over: AbstractClass +0x18 is a 4-byte int natively which ObjectClass::Load (gamemd.exe 0x005F5E80) swizzles as a pointer; Swizzle read it and RefCount as one 8-byte id, so a saved bullet with outstanding references (RefCount 2) failed to load ('swizzle: unmatched id 0x200000000 ... BulletClass +0x28'). The original's Swizzle of a null pointer does nothing, so skipping the call for 0 keeps its behaviour."
-  }
- ]
+  },  {
+   "file": "src/ccfile.cpp",
+   "old": "// FUNCTION: GAMEMD 0x004739F0\n",
+   "new": "extern \"C\" char const * ra2port_game_file_name(char const * name);   // port/src/port_core.cpp\n// FUNCTION: GAMEMD 0x004739F0\n",
+   "why": "A mod's file renames (mod.ini [Renames], Mental Omega's RULESMD.INI=RULESMO.INI and others; its cncnet5mo.dll changes those names in gamemd.exe): declared for the three name settings below."
+  },  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\tCDFileClass::Set_Name(filename);\n}",
+   "new": "\tAvailability = 0;\n\tCDFileClass::Set_Name(ra2port_game_file_name(filename));\n}",
+   "why": "CCFileClass(char const *): the name as the mod renames it (unchanged without renames), so a file inside a MIX is found by the mod's name too."
+  },  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\tCDFileClass::Set_Name(name);\n}",
+   "new": "\tAvailability = 0;\n\tCDFileClass::Set_Name(ra2port_game_file_name(name));\n}",
+   "why": "CCFileClass(Wstring const &): the same."
+  },  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\treturn(CDFileClass::Set_Name(filename));\n}",
+   "new": "\tAvailability = 0;\n\treturn(CDFileClass::Set_Name(ra2port_game_file_name(filename)));\n}",
+   "why": "CCFileClass::Set_Name: the same."
+  },  {
+   "file": "src/lcwstraw.cpp",
+   "old": "\t\t\t\t\tcopy_ptr = dest_ptr + 4 - ((unsigned) dest_ptr & 0x3);\n\t\t\t\t\tcount -= (copy_ptr - dest_ptr);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n\n\t\t\t\t\tword_dest_ptr = (unsigned*) dest_ptr;\n\n\t\t\t\t\tdest_ptr += (count & 0xfffffffc);\n\n\t\t\t\t\twhile (word_dest_ptr < (unsigned*) dest_ptr) {\n\t\t\t\t\t\t*word_dest_ptr\t\t= word_data;\n\t\t\t\t\t\t*(word_dest_ptr + 1) = word_data;\n\t\t\t\t\t\tword_dest_ptr += 2;\n\t\t\t\t\t}\n\n\t\t\t\t\tcopy_ptr = dest_ptr + (count & 0x3);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n",
+   "new": "\t\t\t\t\t(void)word_dest_ptr; (void)word_data;\n\t\t\t\t\twhile (count--) *dest_ptr++ = data;\n",
+   "why": "LCW_Uncompress's fill (0xFE): the C version aligns the destination to four bytes first and takes the alignment bytes off the count unsigned, so a fill shorter than the alignment (Mental Omega's maps have them in their OverlayPack) wraps the count and writes past the buffer (the game's own is x86 assembly, rep stosb). A plain byte fill."
+  },  {
+   "file": "src/lcw.cpp",
+   "old": "\t\t\t\t\tcopy_ptr = dest_ptr + 4 - ((unsigned) dest_ptr & 0x3);\n\t\t\t\t\tcount -= (copy_ptr - dest_ptr);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n\n\t\t\t\t\tword_dest_ptr = (unsigned*) dest_ptr;\n\n\t\t\t\t\tdest_ptr += (count & 0xfffffffc);\n\n\t\t\t\t\twhile (word_dest_ptr < (unsigned*) dest_ptr) {\n\t\t\t\t\t\t*word_dest_ptr\t\t= word_data;\n\t\t\t\t\t\t*(word_dest_ptr + 1) = word_data;\n\t\t\t\t\t\tword_dest_ptr += 2;\n\t\t\t\t\t}\n\n\t\t\t\t\tcopy_ptr = dest_ptr + (count & 0x3);\n\t\t\t\t\twhile (dest_ptr < copy_ptr) *dest_ptr++ = data;\n",
+   "new": "\t\t\t\t\t(void)word_dest_ptr; (void)word_data;\n\t\t\t\t\twhile (count--) *dest_ptr++ = data;\n",
+   "why": "LCW_Uncomp, the same fill as LCW_Uncompress's (src/lcwstraw.cpp row): a fill shorter than the destination's alignment to four bytes wrapped the count and wrote past the buffer (Mental Omega's map OverlayPack). A plain byte fill."
+  },
+  {
+   "file": "src/buff.cpp",
+   "old": "\tif (buffer == NULL && size > 0) {\n\t\tBufferPtr = new char[size];\n\t\tIsAllocated = true;\n\t}\n}\n\n// FUNCTION: GAMEMD 0x0043AD40\n",
+   "new": "\tif (buffer == NULL && size > 0) {\n\t\tBufferPtr = new char[size]();\n\t\tIsAllocated = true;\n\t}\n}\n\n// FUNCTION: GAMEMD 0x0043AD40\n",
+   "why": "Buffer(void *, int), BSurface's pixels: zeroed as Windows gives an allocation this large (fresh VirtualAlloc pages; a 632x568 16-bit surface is 700 KB). macOS reuses freed large blocks, so a dialog's new surface held the last screen's pixels, and a background shape's transparent colour showed them: Mental Omega's skirmish setup picture (MnScrnLCoopGameSetup.shp, dark, much of it colour 0) over the menu's map and movie specks."
+  },
+  {
+   "file": "src/trigtype.cpp",
+   "old": "\t\t\tHouse = HouseTypes[HouseTypeClass::From_Name(token)];\n",
+   "new": "\t\t\tint house_index = HouseTypeClass::From_Name(token);\n\t\t\tif (house_index < 0) fprintf(stderr, \"TriggerType '%s' refers to a house named '%s', which does not exist; read as <none>\\n\", Name(), token);\n\t\t\tHouse = HouseTypes[house_index < 0 ? HOUSE_FIRST : house_index];\n",
+   "why": "A trigger owned by a country the rules do not have (a YR map's YuriCountry under Mental Omega, which renames the countries): From_Name gives -1 and HouseTypes[-1] is read from before the list. Ares logs it (Bugfixes.Safeguards.cpp, 0x7272B5) and leaves no house, which TriggerClass::Spring then reads through (a crash on Windows too; its message asks for <none>); here it is read as <none> is (the first house), so nothing after it meets a null. Found on an iPad: a map pack's maps under Mental Omega crashed the skirmish start, then its first frame."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\t\tHouseClass * house = HouseClass::FindByCountryIndex(tt->Class->FirstTrigger->House->House);\n",
+   "new": "\t\t\tTriggerTypeClass * first = tt->Class->FirstTrigger;\n\t\t\tHouseClass * house = first != NULL && first->House != NULL ? HouseClass::FindByCountryIndex(first->House->House) : NULL;\n",
+   "why": "A house tag whose trigger has no house (src/trigtype.cpp: an unknown country is none) or no trigger is not given to a house, as Ares has it, instead of reading through null."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\t\tHouseClass * owner = HouseClass::FindByCountryIndex(tp->FirstTrigger->House->HeapID);\n\t\t\towner->Blockage++;\n",
+   "new": "\t\t\tHouseClass * owner = tp->FirstTrigger != NULL && tp->FirstTrigger->House != NULL ? HouseClass::FindByCountryIndex(tp->FirstTrigger->House->HeapID) : NULL;\n\t\t\tif (owner != NULL) owner->Blockage++;\n",
+   "why": "The win-blocking tags' owner, likewise: no trigger, no house, or no such house in the game blocks nobody (src/tag.cpp's release already checks the house)."
+  },
+  {
+   "file": "src/house.cpp",
+   "old": "\t\t\tint units = UQuantity.Value(Rule->BaseUnit[1]->HeapID) + UQuantity.Value(Rule->BaseUnit[0]->HeapID) +\n\t\t\t            UQuantity.Value(Rule->BaseUnit[2]->HeapID);\n",
+   "new": "\t\t\tint units = 0;\n\t\t\tint base_unit = 0;\n\t\t\twhile (base_unit < Rule->BaseUnit.Count()) {\n\t\t\t\tif (Rule->BaseUnit[base_unit] != NULL) units += UQuantity.Value(Rule->BaseUnit[base_unit]->HeapID);\n\t\t\t\tbase_unit++;\n\t\t\t}\n",
+   "why": "The short game's defeat check counted the first three [General] BaseUnit= MCVs only (the stock sides'); a fourth side's (Mental Omega's Foehn, FMCV) player owned none of them and no building on the first frame, and lost at once. Every BaseUnit counts, as Ares has it (Ext/House/Hooks.cpp, 0x4F8EBD); the stock list is three, so the stock games are unchanged. Found on an iPad: a Mental Omega skirmish ended in defeat as it began."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)\n{\n",
+   "new": "bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)\n{\n\tfprintf(stderr, \"scenario: starting %s\\n\", name != NULL && *name ? name : \"(the campaign's next)\");\n",
+   "why": "The log names the map each game starts with (a map pack's maps under a mod: which one a report on a device was about)."
+  },
+  {
+   "file": "hdr/typelist.h",
+   "old": "template<typename T>\ninline T const TypeList<T>::Pick(int index) const\n{\n\treturn(*this)[(unsigned)index % (unsigned)Count()];\n}\n",
+   "new": "// An empty list's pick (a weapon without Report=, a unit without DieSound=): none, not an index modulo 0 (on\n// ARM a division by 0 gives 0 and no trap, so an element far past the list was read).\ntemplate<typename T> struct TypeListNone { static T value() { return T(); } };\ntemplate<typename T> struct TypeListNone<T *> { static T * value() { return 0; } };\ntemplate<> struct TypeListNone<int> { static int value() { return -1; } };     // a sound list: VOC_NONE\n\ntemplate<typename T>\ninline T const TypeList<T>::Pick(int index) const\n{\n\tif (Count() <= 0) return TypeListNone<T>::value();\n\treturn(*this)[(unsigned)index % (unsigned)Count()];\n}\n",
+   "why": "Pick on an empty list (15 callers: weapon Report= sounds, voices, DieSound=, Explosion=, DestroyAnim=, DeadBodies=, WeatherConClouds=) took an index modulo 0, which on ARM is 0 with no trap and read past the list: Mental Omega's Mercury cannon (no Report=) crashed. Empty now gives none: -1 for a sound list (VocClass ignores it), NULL for a type (AnimClass skips a NULL type). Replaces the two call-site guards in src/building.cpp and src/droppod.cpp."
+  },
+  {
+   "file": "src/mixfile.cpp",
+   "old": "// FUNCTION: GAMEMD 0x005B4430\nbool MixFileClass::Offset(",
+   "new": "extern \"C\" const char *ra2port_mod_file_source(const char *name);     // port/src/port_core.cpp: mod.ini [Sources]\nextern \"C\" const char *ra2port_game_file_name(const char *name);      // port/src/port_core.cpp: mod.ini [Renames]\n// FUNCTION: GAMEMD 0x005B4430\nbool MixFileClass::Offset(",
+   "why": "Declarations for the [Sources] lookup below."
+  },
+  {
+   "file": "src/mixfile.cpp",
+   "old": "\tSubBlock key;\n\tkey.CRC = crc;\n\n\tptr = List.First();\n\twhile (ptr->Is_Valid()) {\n\t\tSubBlock * block;\n\n\t\tblock = Binary_Search<SubBlock>(ptr->HeaderBuffer, ptr->Count, key);\n\t\tif (block != NULL) {\n",
+   "new": "\tSubBlock key;\n\tkey.CRC = crc;\n\n\t// The mod's choice of archive for this file (its mod.ini [Sources]): that archive first, then all as usual.\n\tchar const * want = ra2port_mod_file_source(upper);\n\tchar const * want_renamed = want ? ra2port_game_file_name(want) : NULL;\n\tint pass = want ? 0 : 1;\n\twhile (pass < 2) {\n\tptr = List.First();\n\twhile (ptr->Is_Valid()) {\n\t\tSubBlock * block;\n\n\t\tif (pass == 0) {\n\t\t\tchar const * base = ptr->Filename ? ptr->Filename : \"\";\n\t\t\tfor (char const * p = base; *p; ++p) if (*p == '/' || *p == '\\\\') base = p + 1;\n\t\t\tif (stricmp(base, want) != 0 && (want_renamed == NULL || stricmp(base, want_renamed) != 0)) {\n\t\t\t\tptr = ptr->Next();\n\t\t\t\tcontinue;\n\t\t\t}\n\t\t}\n\t\tblock = Binary_Search<SubBlock>(ptr->HeaderBuffer, ptr->Count, key);\n\t\tif (block != NULL) {\n",
+   "why": "A mod's mod.ini [Sources] <file>=<archive>: the file is taken from that archive when it is loaded and holds it, else from the first that does, as before. Mental Omega's expandmo97.mix replaces the menu's title movie (RA2TS_L.BIK) with a still \"Game has launched incorrectly\" banner, as its launcher never shows the menus; this app does, and RA2TS_L.BIK=expandmo96.mix plays its own title."
+  },
+  {
+   "file": "src/mixfile.cpp",
+   "old": "\t\tptr = ptr->Next();\n\t}\n\n\treturn(false);\n}\n",
+   "new": "\t\tptr = ptr->Next();\n\t}\n\tpass++;\n\t}\n\n\treturn(false);\n}\n",
+   "why": "The end of the [Sources] pass loop above."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\t\tDebugString(\"Multiplayer start waypoint found at cell %d,%d\\n\", Scen->Get_Waypoint_Cell(waycount).X, Scen->Get_Waypoint_Cell(waycount).Y);",
+   "new": "\t\t\tfprintf(stderr, \"scenario: start waypoint %d at cell %d,%d\\n\", waycount, Scen->Get_Waypoint_Cell(waycount).X, Scen->Get_Waypoint_Cell(waycount).Y);",
+   "why": "The multiplayer start points to the log (the release build's DebugString is empty): which the map gave, how many were short, which were made up."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\tDebugString(\"Multiplayer start waypoint deficiency - looking for more start positions\\n\");",
+   "new": "\t\tfprintf(stderr, \"scenario: %d start waypoint(s) short: random start cells\\n\", deficiency);",
+   "why": "The multiplayer start points to the log (the release build's DebugString is empty): which the map gave, how many were short, which were made up."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\t\t\t\tDebugString(\"Random multiplayer start waypoint added at cell %d,%d\\n\", trycell.X, trycell.Y);",
+   "new": "\t\t\t\tfprintf(stderr, \"scenario: random start cell %d,%d\\n\", trycell.X, trycell.Y);",
+   "why": "The multiplayer start points to the log (the release build's DebugString is empty): which the map gave, how many were short, which were made up."
+  },
+  {
+   "file": "src/init.cpp",
+   "old": "void FUN_005312A0(void);\n",
+   "new": "void FUN_005312A0(void);\nextern \"C\" bool ra2port_mod_skip_startup(void);   // port_core.cpp: mod.ini [Mod] SkipStartup\n",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): the declaration."
+  },
+  {
+   "file": "src/init.cpp",
+   "old": "\tPlay_Movie(\"EA_WWLOGO\", THEME_NONE, 1, 1, 1, 0);\n\tFUN_005312A0();\n",
+   "new": "\tif (!ra2port_mod_skip_startup()) {\n\t\tPlay_Movie(\"EA_WWLOGO\", THEME_NONE, 1, 1, 1, 0);\n\t\tFUN_005312A0();\n\t}\n",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): no logo movie or \"Loading...\" start-up screen, as the CnCNet spawner (cncnet5.dll patches the calls at 0x52C5EE and 0x52C5F3 to return at once). Mental Omega's string table gives that screen a \"launched incorrectly\" text its launcher never lets show."
+  },
+  {
+   "file": "src/init.cpp",
+   "old": "\tif (Special.IsFromInstall) {\n\t\tPlay_Movie(\"A00_F00E\"",
+   "new": "\tif (Special.IsFromInstall && !ra2port_mod_skip_startup()) {\n\t\tPlay_Movie(\"A00_F00E\"",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): no install intro movie (the spawner's patch at 0x52CB69)."
+  },
+  {
+   "file": "src/sidebar.cpp",
+   "old": "\tif (BuildableCount <= MAX_BUILDABLES) {\n",
+   "new": "\tif (BuildableCount >= MAX_BUILDABLES) {\n\t\tstatic bool told = false;\n\t\tif (!told) { told = true; fprintf(stderr, \"sidebar: strip %d is full (%d items): the rest are left off\\n\", ID, BuildableCount); }\n\t}\n\tif (BuildableCount < MAX_BUILDABLES) {\n",
+   "why": "StripClass::Add took a 76th item into its 75 (<= for <): the last strip's write ran past its array into the sidebar's own fields, IsSidebarActive among them, and the next item switched the sidebar on again, adding buttons already listed: the button list looped and the game hung (Mental Omega, whose tabs can fill, at about frame 3500 of an AI game). A full strip now leaves the item off, as the game meant."
+  },
+  {
+   "file": "src/super.cpp",
+   "old": "\tDAT_00B0C038[8] = Cell(1, 1);\n}\n",
+   "new": "\tDAT_00B0C038[8] = Cell(1, 1);\n}\n// The C runtime ran this at start-up (one of the game's _$E initialisers): the table was left all (0,0), and the\n// Iron Curtain, Chronosphere and Genetic Mutator took only the centre cell, nine times.\nstatic struct Init_006CAE00_At_Start { Init_006CAE00_At_Start() { Init_006CAE00(); } } init_006CAE00_at_start;\n",
+   "why": "The nine-cell offset table the Iron Curtain, Chronosphere and Genetic Mutator walk is filled by one of the game's start-up initialisers (GAMEMD 0x006CAE00), which nothing ran: each of those superweapons acted on the target cell nine times and not on the eight around it. Seen as a Mental Omega Iron Curtain protecting a terror drone nine times and the tank beside it not at all."
+  },
+{
+ "file": "src/dsurface.cpp",
+ "old": "void * DSurface::Lock(Point2D point) const\n{\n",
+ "new": "extern HANDLE DAT_00B78168;   /* the mouse thread's MouseMutex (wwmous.cpp) */\n// NATIVE (RA2's lane C23, carried over for issue 16): a primary surface's Lock/Unlock bookkeeping runs under the mouse mutex.\nstruct YR_Primary_Lock_Guard {\n\tHANDLE mutex;\n\texplicit YR_Primary_Lock_Guard(bool primary) : mutex(primary ? DAT_00B78168 : NULL) {\n\t\tif (mutex != NULL && WaitForSingleObject(mutex, INFINITE) != WAIT_OBJECT_0) mutex = NULL;\n\t}\n\t~YR_Primary_Lock_Guard() { if (mutex != NULL) ReleaseMutex(mutex); }\n};\nstatic const bool YR_Primary_Lock_On = getenv(\"RA2_NATIVE_TEST_NO_SURFACE_LOCK\") == NULL;   /* off: the A/B test */\n// Test scaffolding (issue 16): the screen surface's lock count, which should be 0 between frames.\nstruct YR_Lock_Peek : DSurface { static int Of(XSurface const * s) { return s->*(&YR_Lock_Peek::LockCount); } };\nextern Surface * VisibleSurface;\nextern \"C\" int yr_primary_lock_count(void) { return VisibleSurface != NULL ? YR_Lock_Peek::Of((XSurface const *)VisibleSurface) : -1; }\n\nvoid * DSurface::Lock(Point2D point) const\n{\n\tYR_Primary_Lock_Guard guard(IsPrimary && YR_Primary_Lock_On);   /* native (issue 16) */\n",
+ "why": "Issue 16 (a Mac crash in WWMouseClass::Save_Background's blit with the cursor moving, and a frozen picture): Red Alert 2's lane C23 rows, never carried over to Yuri's Revenge. The mouse thread locks and blits the primary surface while the main thread locks it for its own copies; LockCount and LockPtr are plain fields, so one thread can take LockPtr just as the other's last Unlock sets it to null (the crash), or a lost LockCount decrement leaves the primary locked for good and nothing is presented again (the freeze). In the original DirectDraw's lock serialises the two threads. Natively a primary surface's Lock and Unlock run under the mouse mutex (recursive in the port). RA2_NATIVE_TEST_NO_SURFACE_LOCK=1 turns the guard off, for an A/B. This row: DSurface::Lock."
+},
+{
+ "file": "src/dsurface.cpp",
+ "old": "bool DSurface::Unlock(void) const\n{\n",
+ "new": "bool DSurface::Unlock(void) const\n{\n\tYR_Primary_Lock_Guard guard(IsPrimary && YR_Primary_Lock_On);   /* native (issue 16) */\n",
+ "why": "Issue 16: as DSurface::Lock, DSurface::Unlock under the mouse mutex for a primary surface."
+},
+{
+ "file": "src/wwmous.cpp",
+ "old": "extern MouseThreadInfo DAT_00B78138;\n",
+ "new": "extern MouseThreadInfo DAT_00B78138;\n// Test scaffolding (issue 16; RA2's link/app_hooks.cpp twin): RA2_NATIVE_TEST_CURSOR_JITTER asks for the mouse thread's\n// turns every millisecond instead of every 16 (port/src/user32.cpp calls this; its weak default does nothing).\nextern \"C\" void ra2_native_test_mouse_delay(int ms) { DAT_00B78138.Delay = ms; }\n",
+ "why": "Issue 16's stress test: RA2_NATIVE_TEST_CURSOR_JITTER's fast mouse thread reached Red Alert 2 only (its app hooks define ra2_native_test_mouse_delay); Yuri's Revenge's mouse thread kept its 16 ms turns, which makes the surface-lock race far rarer in a test. Test runs only: nothing calls it without the switch."
+},
+{
+ "file": "src/astar.cpp",
+ "old": "\t\t\tif (abs_diff > FACING_E && abs_diff < FACING_W && face != FACING_COUNT) {\n\t\t\t\tCellClass * & neighbor = from_pptr[_offsets[face]];\n",
+ "new": "\t\t\tif (abs_diff > FACING_E && abs_diff < FACING_W && face != FACING_COUNT && from_pptr[_offsets[face]] != NULL) {   /* native: no cell past the map's edge */\n\t\t\t\tCellClass * & neighbor = from_pptr[_offsets[face]];\n",
+ "why": "A train (IsTrain=yes) next to the map's edge: Find_Path_Regular marks the cells behind it as visited and read each neighbour of the start cell through Map.Array without a check; past the edge the slot is null and the read faulted (address 0x32, CellID). Mental Omega's trains hit it in an autopilot skirmish (map 3, frame 4695). A missing neighbour is skipped: there is nothing there to mark."
+},
+{
+ "file": "src/scenario.cpp",
+ "old": "\tCCINIClass ini;\n\tCCFileClass file(fname);\n",
+ "new": "\tCCINIClass ini;\n\tchar const *Yr_Mod_Scenario(char const *fname);   // NATIVE (lane C16): glue/yr_game_mode.cpp\n\tCCFileClass file(Yr_Mod_Scenario(fname));\n",
+ "why": "Native addition (lane C16, mod game modes; not original behaviour): Read_Scenario_INI 0x00686730 reads a skirmish or multiplayer map merged with the mod's game mode (a mod launcher's map code, as Mental Omega's client writes spawnmap.ini: the mode's INI/Map Code/<mode>.ini, then the checked options' INIs; port/src/mod_game_mode.cpp). Scen->ScenarioName keeps the map's own name. Unchanged without a mod, in a campaign, or for a mod without game modes."
+},
+{
+ "file": "src/session.cpp",
+ "old": "\t\tFindClose(handle);\n\t}\n}\n\n// FUNCTION: GAMEMD 0x0069A1F0",
+ "new": "\t\tFindClose(handle);\n\t}\n\n\tvoid Yr_Mod_Add_Maps(DynamicVectorClass<MultiMission *> & scenarios);   // NATIVE (lane C16): glue/yr_game_mode.cpp\n\tYr_Mod_Add_Maps(Scenarios);\n}\n\n// FUNCTION: GAMEMD 0x0069A1F0",
+ "why": "Native addition (lane C16, mod maps; not original behaviour): Read_Scenario_Descriptions 0x00699980 also lists the running mod's CnCNet client maps (its maps list's [MultiMaps], e.g. Red Resurrection's INI/MPMaps.ini and Maps/Standard/*.map, which its client hands the game one at a time as spawnmap.ini), in place of the game's own list when the mod has one (as its client offers only its maps); port/src/mod_game_mode.cpp ra2port_mod_map. Without a client list it drops a listed map that cannot be read (a mod's maps MIX replacing the stock one whose MISSIONSMD.PKT still names it), which otherwise stopped the skirmish with \"unable to read scenario\". Unchanged without a mod."
+},
+{
+ "file": "src/partsys.cpp",
+ "old": "\t\tdelete SystemParticles[0];\n\t\tObjectsToDelete.Delete(SystemParticles[0]);\n\t\tSystemParticles.Delete(SystemParticles[0]);",
+ "new": "\t\tParticleClass * particle = SystemParticles[0];   // NATIVE: one particle per pass (gamemd.exe re-read [0] after the delete)\n\t\tSystemParticles.Delete(particle);\n\t\tObjectsToDelete.Delete(particle);\n\t\tdelete particle;",
+ "why": "Bug fix (original bug, gamemd.exe 0x0062E070 has it): ~ParticleSystemClass deleted SystemParticles[0], whose ~ParticleClass already takes it off this system's list (Detach_This_From_All -> ParticleSystemClass::Detach), then dropped the new SystemParticles[0] from ObjectsToDelete and the list without deleting it. Every second particle of a system destroyed while it still had particles (Clear_Scenario's Delete_All_Objects when a game is loaded or a scenario cleared) survived with System pointing at the freed system; when that particle was deleted later, Ares's particle detach (fx_particle_detached, which calls particle->System->ParticleSystemClass::Detach) ran on freed memory and crashed about 1 load in 6 (SIGSEGV in ParticleSystemClass::Detach via ~ParticleClass, ObjectClass::Limbo, Delete_All_Objects, Clear_Scenario). Now each particle is taken off the list and deleted once, with its system still alive; every particle goes, as the loop intended."
+}
+]
 }

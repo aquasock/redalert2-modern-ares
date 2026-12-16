@@ -35,6 +35,9 @@ target_compile_definitions(ra2_engine_host_objs PRIVATE RA2_NATIVE_GAME=1 RA2_NA
 add_library(yr_engine_host_objs OBJECT ${ra2_engine_host_sources})
 target_link_libraries(yr_engine_host_objs PRIVATE SDL3::SDL3 ra2_port)
 target_compile_definitions(yr_engine_host_objs PRIVATE RA2_NATIVE_GAME=1 RA2_NATIVE_YR=1 RA2_NATIVE_ENGINE=1)
+if(RA2_YR_EXTENSION)
+  target_compile_definitions(yr_engine_host_objs PRIVATE ${RA2_EXT_DEFINITIONS})
+endif()
 
 if(WIN32)
   # Windows (lane Y16; yr/README.md "One game on Windows"): the engines are DLLs of the same

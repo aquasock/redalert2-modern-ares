@@ -34,6 +34,7 @@
 #include "command.h"
 #include "_command.h"
 #include "conquer.h"
+#include "loaddlg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,6 +175,33 @@ static void yr_native_harness_save(int frame)
     ra2port_progress("harness-save", detail);
 }
 
+// RA2_NATIVE_LOAD_AT=<frame>,<file> (issue 15 part 1.3, test scaffolding): loads <file> mid-game as the in-game
+// options menu's Load does (Game_Options_Dialog: LoadOptionsClass's Load_File, then a full redraw), inside the in-game
+// menu's dialog loop (Ingame_Menu_Dialog's Yr_Dialog_Screen around it: the in-play dialogs' screen size with Zoom gestures or
+// a box), as Red Alert 2's harness (glue/mainloop_native.inc).
+void Yr_Dialog_Screen(bool on);   // glue/yr_map_zoom.cpp
+static void yr_native_harness_load(int frame)
+{
+    static int at = -2;
+    static char file[64] = "SAVE0001.SAV";
+    if (at == -2) {
+        at = -1;
+        if (char const *env = getenv("RA2_NATIVE_LOAD_AT")) {
+            at = atoi(env);
+            if (char const *comma = strchr(env, ',')) snprintf(file, sizeof file, "%s", comma + 1);
+        }
+    }
+    if (at < 0 || frame != at) return;
+    Yr_Dialog_Screen(true);
+    bool loaded = LoadOptionsClass().Load_File(file);
+    Map.Flag_To_Redraw(GS_REDRAW_ALL);
+    Yr_Dialog_Screen(false);
+    char detail[128];
+    snprintf(detail, sizeof detail, "frame %d: %s %s", frame, loaded ? "loaded" : "load failed", file);
+    fprintf(stderr, "harness-load: %s\n", detail);
+    ra2port_progress("harness-load", detail);
+}
+
 void yr_native_harness_frame(int frame);
 extern "C" void yr_step_server_frame(int frame);   // glue/yr_stepserver.cpp (lane P50)
 
@@ -193,6 +221,7 @@ bool yr_native_main_loop(void)
     else Yr_Map_Zoom_Frame();
     ra2port_frame(++frames);
     yr_native_harness_save(frames);
+    yr_native_harness_load(frames);
     yr_native_harness_frame(frames);   // yr_harness.cpp: RA2_NATIVE_ORDERS, RA2_NATIVE_FORCE_END (lane Y12)
     yr_step_server_frame(frames);      // yr_stepserver.cpp: the step server (RA2_NATIVE_STEP, _REPLAY; lane P50)
     // --run-to=frames --frames=N (lane Y10, as the RA2 game's Main_Loop seam): N frames of a game

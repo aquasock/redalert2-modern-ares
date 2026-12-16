@@ -236,6 +236,11 @@ elseif(RB_IOS)
   configure_file("${RA2_SDL_SOURCE}/LICENSE.txt" "${rb_sdl_licence}" COPYONLY)
   target_sources(ra2-native PRIVATE "${rb_sdl_licence}")
   set_source_files_properties("${rb_sdl_licence}" PROPERTIES MACOSX_PACKAGE_LOCATION "licenses")
+  # libarchive's (vendor/libarchive, in the host's sources on Apple platforms): its BSD-2-Clause notice.
+  set(rb_libarchive_licence "${CMAKE_CURRENT_BINARY_DIR}/ios/libarchive-COPYING.txt")
+  configure_file("${RB_ROOT}/vendor/libarchive/COPYING" "${rb_libarchive_licence}" COPYONLY)
+  target_sources(ra2-native PRIVATE "${rb_libarchive_licence}")
+  set_source_files_properties("${rb_libarchive_licence}" PROPERTIES MACOSX_PACKAGE_LOCATION "licenses")
   set(rb_icon_dir "${CMAKE_CURRENT_BINARY_DIR}/ios/icons")
   set(rb_icon_commands)
   set(rb_icon_files)
@@ -468,6 +473,7 @@ set(rb_main_cases
   "controls-classic|controls_input.py|--case,classic,--log,@W@.log"
   "touch-two-finger|touch_input.py|--case,two-finger,--log,@W@.log"
   "touch-attack-move|touch_input.py|--case,attack-move,--log,@W@.log"
+  "touch-attack-move-oneshot|touch_input.py|--case,attack-move-oneshot,--log,@W@.log"
   "touch-modern|touch_input.py|--case,modern,--log,@W@.log"
   "touch-team-hold|touch_input.py|--case,team-hold,--log,@W@.log"
   "touch-second-classic|touch_input.py|--case,second-classic,--log,@W@.log"

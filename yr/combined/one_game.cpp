@@ -473,7 +473,7 @@ int main(int argc, char **argv)
             int left = host.stop_threads();
             if (left) fprintf(stderr, "one-game: %s left %d thread(s) running\n", game_name(game), left);
         }
-        game = game == RA2_ENGINE_YR ? RA2_ENGINE_RA2 : RA2_ENGINE_YR;
+        if (host.swap != 2) game = game == RA2_ENGINE_YR ? RA2_ENGINE_RA2 : RA2_ENGINE_YR;   // 2: the same again (Mods)
         if (persist) write_setting("game", game_key(game));
         fprintf(stderr, "one-game: swap: %s next\n", game_name(game));
         first = false;

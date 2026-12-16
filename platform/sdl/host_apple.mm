@@ -176,6 +176,7 @@ bool post_system_keys(void *native_window, const char *text)
 }
 
 bool pick_import_folder(void *, void (*)(void *, const char *), void *) { return false; }
+bool pick_mod_source(void *, void (*)(void *, const char *), void *) { return false; }
 bool imports_game_files() { return false; }
 bool usable_rect(void *, Rect *) { return false; }
 void watch_audio_interruptions(void (*)(bool)) {}
@@ -186,6 +187,7 @@ void toolbar_place(Rect) {}
 bool toolbar_hit(double, double) { return false; }
 void toolbar_show(bool) {}
 void skip_button_create(void *, void (*)()) {}
+void pencil_squeeze_watch(void *, void (*)(int, bool, double, double)) {}
 void skip_button_show(bool) {}
 void keys_button_create(void *, void (*)()) {}
 void keys_button_show(bool) {}
@@ -445,7 +447,40 @@ UIVisualEffectView *glass_view(BOOL capsule)
 }
 @end
 
+// Apple Pencil Pro squeezes (hostos::pencil_squeeze_watch): each phase to the host, with the hover
+// point while the pencil is over the screen.
+@interface RA2PencilWatch : NSObject <UIPencilInteractionDelegate>
+@property(nonatomic) void (*squeezed)(int, bool, double, double);
+@property(nonatomic, strong) UIPencilInteraction *interaction API_AVAILABLE(ios(12.1));
+@end
+@implementation RA2PencilWatch
+- (void)pencilInteraction:(UIPencilInteraction *)interaction didReceiveSqueeze:(UIPencilInteractionSqueeze *)squeeze API_AVAILABLE(ios(17.5))
+{
+    if (!self.squeezed) return;
+    int phase = squeeze.phase == UIPencilInteractionPhaseBegan ? 0 : squeeze.phase == UIPencilInteractionPhaseChanged ? 1 :
+                squeeze.phase == UIPencilInteractionPhaseEnded ? 2 : 3;
+    UIPencilHoverPose *pose = squeeze.hoverPose;
+    CGPoint p = pose ? pose.location : CGPointZero;
+    self.squeezed(phase, pose != nil, p.x, p.y);
+}
+@end
+static RA2PencilWatch *pencil_watch = nil;
+
 namespace hostos {
+
+void pencil_squeeze_watch(void *native_window, void (*squeezed)(int, bool, double, double))
+{
+    if (pencil_watch) { pencil_watch.squeezed = squeezed; return; }     // a later engine's
+    if (@available(iOS 17.5, *)) {
+        UIWindow *window = (__bridge UIWindow *)native_window;
+        UIView *view = window.rootViewController.view;
+        if (!view) return;
+        pencil_watch = [RA2PencilWatch new];
+        pencil_watch.squeezed = squeezed;
+        pencil_watch.interaction = [[UIPencilInteraction alloc] initWithDelegate:pencil_watch];
+        [view addInteraction:pencil_watch.interaction];
+    }
+}
 
 bool toolbar_create(void *native_window, ToolbarItem const *items, int count, void (*tapped)(int))
 {
@@ -737,7 +772,8 @@ double background_time_remaining()
     return t >= 1e6 ? -1 : (double)t;     // DBL_MAX while in the foreground
 }
 
-bool pick_import_folder(void *native_window, void (*done)(void *, const char *), void *user)
+namespace {
+bool present_picker(void *native_window, NSArray<UTType *> *types, void (*done)(void *, const char *), void *user)
 {
     UIWindow *window = (__bridge UIWindow *)native_window;
     UIViewController *parent = window.rootViewController;
@@ -746,7 +782,7 @@ bool pick_import_folder(void *native_window, void (*done)(void *, const char *),
     RA2ImportPicker *picker = [RA2ImportPicker new];
     picker.done = done;
     picker.user = user;
-    picker.controller = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.controller = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.controller.delegate = picker;
     picker.controller.allowsMultipleSelection = NO;
     // SDL's view stays attached under the picker (Outpost 2's iOS host found the
@@ -755,6 +791,21 @@ bool pick_import_folder(void *native_window, void (*done)(void *, const char *),
     active_picker = picker;
     [parent presentViewController:picker.controller animated:YES completion:nil];
     return true;
+}
+}  // namespace
+
+bool pick_import_folder(void *native_window, void (*done)(void *, const char *), void *user)
+{
+    return present_picker(native_window, @[UTTypeFolder], done, user);
+}
+// Folders, .zip and .rar (libarchive: mod_import.cpp); RAR by RARLAB's type (declared in Info.plist) and by its
+// extension, for a file the Files app typed otherwise.
+bool pick_mod_source(void *native_window, void (*done)(void *, const char *), void *user)
+{
+    NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObjects:UTTypeFolder, UTTypeZIP, nil];
+    if (UTType *rar = [UTType typeWithIdentifier:@"com.rarlab.rar-archive"]) [types addObject:rar];
+    if (UTType *rar = [UTType typeWithFilenameExtension:@"rar"]) [types addObject:rar];
+    return present_picker(native_window, types, done, user);
 }
 
 #endif

@@ -187,9 +187,11 @@ Toggle toggles[] = {{"FIRE", 0x11, false}, {"MOVE", 0x12, false}, {"ADD", 0x10, 
 // Select (a one-finger drag over the map is the selection box at once; two fingers pan), Clear
 // (Unselect_All, what a right click with nothing to cancel does: DisplayClass::Mouse_Right_Release),
 // Stop, Scatter, All (CombatantSelect) and Base (CenterBase), the last five run as the game's own
-// commands by name (ra2_native_command), whatever key they are bound to. Fire, Move, Add, A-Move
-// and Select last for one touch on the map (release_modes; user: they stayed on after use).
-constexpr int kToggleCount = 14, kFireToggle = 0, kAddToggle = 2, kAttackMove = 3, kDeployItem = 4, kGuardItem = 5,
+// commands by name (ra2_native_command), whatever key they are bound to. Select lasts for one touch
+// on the map, and so do Fire, Move and A-Move with Enhancements > One-shot orders on (the default;
+// release_modes; user: they stayed on after use). Add always stays on, so several units can be
+// added one tap at a time (PR 11 review).
+constexpr int kToggleCount = 14, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 2, kAttackMove = 3, kDeployItem = 4, kGuardItem = 5,
               kKeysToggle = 6, kEscItem = 7, kSelectToggle = 8, kClearItem = 9, kStopItem = 10, kScatterItem = 11,
               kAllItem = 12, kBaseItem = 13;
 // The floating buttons, as the input script's "toolbar ITEM" and RA2_NATIVE_TOOLBAR_TAPS name
@@ -202,6 +204,7 @@ enum class Controls { none, play, menu, movie };
 Controls controls = Controls::none;
 constexpr Uint64 kModeReleaseMs = 250;
 Uint64 mode_release_ms = 0;   // when the one-shot modes go off (release_modes; 0: not due)
+bool oneshot_orders = true;   // Enhancements > One-shot orders (ra2_host_set_touch_oneshot)
 bool text_input_on = false;
 // The on-screen keyboard put away with the Keys button (lane C13, user: no way to dismiss it):
 // while set, an edit control's focus does not bring it back. Cleared when the focus leaves the
@@ -380,6 +383,10 @@ SDL_Mutex *deferred_lock = nullptr;
 
 void sync_toolbar();
 void toolbar_tapped(int i);
+void pencil_squeezed(int phase, bool hovering, double wx, double wy);
+// The main menu's idle steps for the app (main.cpp, ra2_sdl_host_main_menu_handler): a restart for a mod chosen on the
+// Enhancements page waits for the main menu, the one screen the game can end from.
+void (*main_menu_idle)() = nullptr;
 void keys_button_tapped();
 void show_controls();
 void press_escape();
@@ -593,6 +600,7 @@ void update_layout()
             {"arrow.up.left.and.arrow.down.right", "Scatter"}, {"person.3", "All"}, {"house", "Base"}};
         system_toolbar = hostos::toolbar_create(native, items, kToggleCount, toolbar_tapped);
         if (system_toolbar) hostos::skip_button_create(native, press_escape);
+        if (system_toolbar) hostos::pencil_squeeze_watch(native, pencil_squeezed);
         if (system_toolbar) hostos::keys_button_create(native, keys_button_tapped);
         if (system_toolbar) {
             // Made visible: set to the controls shown now (show_controls follows each change).
@@ -1196,14 +1204,27 @@ void touch_move(float x, float y)
 // C18): link/native_modern_controls.cpp asks it (ra2_host_touch_click) for the touch-only rule
 // that a tap on a unit of another player-controlled house selects it.
 bool left_press_touch = false;
+// A click on the map, by a finger or the Apple Pencil, ends the one-shot modes (release_modes).
+void release_modes_after_click(float x)
+{
+    if (controls != Controls::play || x >= pic_w - 168) return;
+    bool mode = toggles[kSelectToggle].on;
+    if (oneshot_orders) mode = mode || toggles[kAttackMove].on || toggles[kFireToggle].on || toggles[kMoveToggle].on;
+    if (mode) mode_release_ms = SDL_GetTicks() + kModeReleaseMs;
+}
+// The Apple Pencil's cursor stays a pixel inside the picture: its hover over a letterbox bar or
+// the screen's rim, or its last point as it left hover range, would rest on the edge row that
+// ScrollClass::Scroll_Edge scrolls from, and the map would scroll on its own. Fingers pan instead.
+void hold_pen_off_edges(float &x, float &y)
+{
+    if (tex_w < 3 || tex_h < 3) return;
+    x = SDL_clamp(x, 1.0f, (float)(tex_w - 2));
+    y = SDL_clamp(y, 1.0f, (float)(tex_h - 2));
+}
 void touch_button_now(int b, bool down, float x, float y)
 {
     if (b == 0 && down) left_press_touch = true;
-    if (b == 0 && !down && left_press_touch && controls == Controls::play && x < pic_w - 168) {
-        bool mode = toggles[kSelectToggle].on || toggles[kAttackMove].on;
-        for (int i = kFireToggle; i <= kAddToggle; ++i) mode = mode || toggles[i].on;
-        if (mode) mode_release_ms = SDL_GetTicks() + kModeReleaseMs;
-    }
+    if (b == 0 && !down && left_press_touch) release_modes_after_click(x);
     if (!down && touch_move_waiting) {          // the drag's last move before its release
         touch_move_waiting = false;
         pointer_posted_x = touch_move_x;
@@ -1261,6 +1282,88 @@ int touch_team_button(float x, float y)
 }
 const touch::Output touch_out = {touch_move, touch_button, touch_pan_logged, touch_wheel_logged, touch_zoom,
                                  touch_team_button};
+
+// Apple Pencil Pro squeezes (hostos::pencil_squeeze_watch; user request). A squeeze let go with the tip
+// off the screen is a right click where the pencil hovers. With the tip on the screen while squeezed the
+// pencil's drag scrolls as a finger's swipe does (the map, the sidebar's list, a menu's list), and a
+// squeezed tap with no drag is a right click there. Unsqueezed, the pencil stays the mouse: a tap is the
+// left click, a drag the selection box.
+bool squeeze_held = false, squeeze_used = false;
+bool pen_scroll = false, pen_scroll_moved = false;
+float pen_x0 = 0, pen_y0 = 0, pen_last_x = 0, pen_last_y = 0, pen_wheel_rest = 0;
+float pen_hover_x = -1, pen_hover_y = -1;   // the pencil's last point (game pixels; -1: none yet)
+void pen_right_click(float x, float y)
+{
+    hold_pen_off_edges(x, y);
+    fprintf(stderr, "pencil: right click at %.0f,%.0f\n", x, y);
+    touch_move(x, y);
+    touch_button(1, true, x, y);
+    touch_button(1, false, x, y);
+}
+void pencil_squeezed(int phase, bool hovering, double wx, double wy)
+{
+    if (phase == 0) {
+        squeeze_held = true;
+        squeeze_used = pen_scroll;
+        fprintf(stderr, "pencil: squeeze\n");
+        return;
+    }
+    if (phase == 1) return;
+    bool was = squeeze_held;
+    squeeze_held = false;
+    if (phase != 2 || !was || squeeze_used || pen_scroll) return;
+    float x = pen_hover_x, y = pen_hover_y;
+    if (hovering) window_to_game((float)wx, (float)wy, &x, &y);
+    if (x < 0) return;
+    pen_right_click(x, y);
+}
+// The squeezed pencil's drag: past the touch slop it pans the map or turns a list's wheel (touch.cpp's swipe).
+void pen_scroll_move(float x, float y)
+{
+    if (!pen_scroll_moved) {
+        if (hypotf(x - pen_x0, y - pen_y0) <= 10.0f) return;
+        pen_scroll_moved = true;
+        fprintf(stderr, "pencil: squeezed drag from %.0f,%.0f: scroll\n", pen_x0, pen_y0);
+    }
+    float dx = x - pen_last_x, dy = y - pen_last_y;
+    pen_last_x = x;
+    pen_last_y = y;
+    if (!ra2port_menu_shown() && pen_x0 >= pic_w - 168) {
+        // The sidebar's list: the pen down pulls it down (earlier items), as touch.cpp's wheel state.
+        pen_wheel_rest += dy;
+        int notches = 0;
+        while (pen_wheel_rest >= 40.0f) { ++notches; pen_wheel_rest -= 40.0f; }
+        while (pen_wheel_rest <= -40.0f) { --notches; pen_wheel_rest += 40.0f; }
+        if (notches) touch_wheel_logged(notches, pen_x0, pen_y0);
+    } else {
+        touch_pan_logged(-dx, -dy, x, y);
+    }
+}
+// The pencil's mouse events (SDL_PEN_MOUSEID) while squeezed or scrolling: true when taken here.
+bool pen_scroll_event(Uint32 type, int button, float x, float y)
+{
+    if (type == SDL_EVENT_MOUSE_MOTION) {
+        if (pen_scroll) pen_scroll_move(x, y);
+        else { pen_hover_x = x; pen_hover_y = y; }
+        return pen_scroll;
+    }
+    if (button != SDL_BUTTON_LEFT) return pen_scroll;
+    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && squeeze_held && !pen_scroll) {
+        pen_scroll = true;
+        pen_scroll_moved = false;
+        squeeze_used = true;
+        pen_x0 = pen_last_x = x;
+        pen_y0 = pen_last_y = y;
+        pen_wheel_rest = 0;
+        return true;
+    }
+    if (type == SDL_EVENT_MOUSE_BUTTON_UP && pen_scroll) {
+        pen_scroll = false;
+        if (!pen_scroll_moved) pen_right_click(pen_x0, pen_y0);
+        return true;
+    }
+    return pen_scroll;
+}
 // An input script's point (test scaffolding): "@team=N" is the middle of command-bar team button N
 // (found through the same hook; lane Y15), anything else the port's and the game's resolvers.
 int script_resolve_point(const char *spec, int *x, int *y)
@@ -1297,8 +1400,9 @@ void queue_command(const char *name)
     fprintf(stderr, "host: command %s queued\n", name);
     pending_commands.push_back(name);
 }
-// The one-shot modes off (Fire, Move, Add, A-Move, Select): kModeReleaseMs after the touch's
-// left release on the map, so the game has taken the click with its modifiers still held.
+// The one-shot modes off (Select; Fire, Move and A-Move with One-shot orders on; never Add):
+// kModeReleaseMs after the touch's left release on the map, so the game has taken the click with
+// its modifiers still held.
 void release_modes();
 // A floating button or a toolbar item, as its button sends it. A hidden control cannot be
 // touched: the input script's and RA2_NATIVE_TOOLBAR_TAPS' taps on one do nothing.
@@ -1359,7 +1463,7 @@ void set_modifier_toggle(int i, bool on)
 // Attack-move on or off: Ctrl and Shift held together while on, so every left click is an
 // attack-move, until A-Move is tapped again or another mode is picked (lane C10: a toggle like
 // Fire, Move and Add; it was armed for one tap, which lane I's 250 ms expiry after the release
-// ended). Fire, Move, Add and A-Move are one either-or group: the other three are turned off
+// ended). With Enhancements > One-shot orders on, one touch on the map turns it off (release_modes). Fire, Move, Add and A-Move are one either-or group: the other three are turned off
 // first, so the modifiers held are A-Move's alone.
 void set_attack_move(bool on)
 {
@@ -1369,7 +1473,8 @@ void set_attack_move(bool on)
     toggles[kAttackMove].on = on;
     hold_modifier(0x11, on);
     hold_modifier(0x10, on);
-    fprintf(stderr, "host: attack-move %s\n", on ? "on (every tap until A-Move is tapped again)" : "off");
+    fprintf(stderr, "host: attack-move %s\n",
+            !on ? "off" : oneshot_orders ? "on (for one tap: One-shot orders)" : "on (every tap until A-Move is tapped again)");
     sync_toolbar();
     redraw();
 }
@@ -1427,8 +1532,10 @@ void press_toggle(int i)
 void release_modes()
 {
     fprintf(stderr, "host: one-shot modes off after their tap\n");
-    set_attack_move(false);
-    for (int j = kFireToggle; j <= kAddToggle; ++j) set_modifier_toggle(j, false);
+    if (oneshot_orders) {
+        set_attack_move(false);
+        for (int j = kFireToggle; j < kAddToggle; ++j) set_modifier_toggle(j, false);   // Fire, Move (Add stays on)
+    }
     if (toggles[kSelectToggle].on) {
         toggles[kSelectToggle].on = false;
         touch::set_select(false);
@@ -1449,8 +1556,14 @@ void keys_screen_changed()
 }
 // The touch controls follow the game (lane C10): the toolbar in play, the Keys button in the
 // menus, the Skip button during a cutscene (Controls).
+// The main menu shown, no movie and no dialog over it: the app's idle step there (main_menu_idle).
+void main_menu_watch()
+{
+    if (main_menu_idle && !ra2port::movie_playing() && ra2port_menu_shown() && ra2port::main_menu_shown()) main_menu_idle();
+}
 void show_controls()
 {
+    main_menu_watch();
     if (!touch_ui) return;
     Controls want = ra2port::movie_playing() ? Controls::movie
                     : ra2port_menu_shown()   ? Controls::menu
@@ -1752,12 +1865,21 @@ void pump_events()
         case SDL_EVENT_MOUSE_MOTION:
             if (e.motion.which == SDL_TOUCH_MOUSEID) break;     // touches have their own gestures (touch.cpp)
             clamp_to_picture(e.motion.x, e.motion.y);
+            if (e.motion.which == SDL_PEN_MOUSEID) {
+                hold_pen_off_edges(e.motion.x, e.motion.y);
+                if (pen_scroll_event(e.type, 0, e.motion.x, e.motion.y)) break;
+            }
             mouse_move(e.motion.x, e.motion.y);
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
             if (e.button.which == SDL_TOUCH_MOUSEID) break;
             clamp_to_picture(e.button.x, e.button.y);
             if (e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) break;
+            if (e.button.which == SDL_PEN_MOUSEID) {
+                hold_pen_off_edges(e.button.x, e.button.y);
+                if (pen_scroll_event(e.type, e.button.button, e.button.x, e.button.y)) break;
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) release_modes_after_click(e.button.x);
+            }
             if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) left_press_touch = false;
             mouse_button(e.button.button == SDL_BUTTON_RIGHT ? 1 : 0, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN, e.button.x, e.button.y);
             break;
@@ -2118,6 +2240,95 @@ void hd_update(const void *pixels, int width, int height, int pitch)
 }
 
 bool presents_frozen = false;   // the combined app's swap (lane Y5): the last frame stays
+// A mod's splash picture (Mental Omega's logo), drawn over the game's start-up frames while they are still black
+// (the game reads its archives and rules meanwhile) and never again after its first picture: Splash=<file> in the
+// mod's mod.ini, else splash.png, else Resources/splashScreen.png (a Windows launcher's, Mental Omega's client's).
+// A PNG, centred in the game picture's place, at most 60% of its width and 40% of its height. Drawn with the game's
+// frames, so it takes their layout (drawn at the window's making it showed in a quarter of an iPad's screen).
+std::string mod_splash_path()
+{
+    const char *dir = ra2port::mod_dir();
+    if (!dir || !*dir) return std::string();
+    std::string root = dir;
+    std::vector<std::string> names;
+    if (FILE *f = fopen((root + "/mod.ini").c_str(), "r")) {
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t') ++p;
+            if (strncasecmp(p, "Splash", 6) != 0) continue;
+            p += 6;
+            while (*p == ' ' || *p == '\t') ++p;
+            if (*p != '=') continue;
+            ++p;
+            while (*p == ' ' || *p == '\t') ++p;
+            size_t n = strcspn(p, ";\r\n");
+            while (n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t')) --n;
+            std::string name(p, n);
+            for (char &c : name) if (c == '\\') c = '/';
+            if (!name.empty() && name.find("..") == std::string::npos) names.push_back(name);
+        }
+        fclose(f);
+    }
+    names.push_back("splash.png");
+    names.push_back("Resources/splashScreen.png");
+    for (const std::string &name : names) {
+        std::string path = root + "/" + name;
+        if (access(path.c_str(), R_OK) == 0) return path;
+    }
+    return std::string();
+}
+
+int splash_state = 0;     // 0: not looked for, 1: shown while the frames are black, 2: done
+SDL_Texture *splash_texture = nullptr;
+int splash_w = 0, splash_h = 0;
+
+// Whether the splash goes over this frame (it ends for good at the game's first frame with anything in it).
+bool splash_wanted(const void *pixels, int width, int height, int pitch)
+{
+    if (splash_state == 2) return false;
+    if (splash_state == 0) {
+        splash_state = 2;
+        std::string path = mod_splash_path();
+        if (path.empty()) return false;
+        SDL_Surface *picture = SDL_LoadPNG(path.c_str());
+        if (!picture) {
+            fprintf(stderr, "host: mod splash %s not read: %s\n", path.c_str(), SDL_GetError());
+            return false;
+        }
+        splash_texture = SDL_CreateTextureFromSurface(renderer, picture);
+        splash_w = picture->w;
+        splash_h = picture->h;
+        SDL_DestroySurface(picture);
+        if (!splash_texture) return false;
+        SDL_SetTextureScaleMode(splash_texture, SDL_SCALEMODE_LINEAR);
+        splash_state = 1;
+        fprintf(stderr, "host: mod splash %s (%dx%d)\n", path.c_str(), splash_w, splash_h);
+    }
+    const unsigned char *row = (const unsigned char *)pixels;
+    bool blank = row != nullptr;
+    for (int y = 0; blank && y < height; ++y, row += pitch)
+        for (int x = 0; x < width * 2; ++x)
+            if (row[x]) { blank = false; break; }
+    if (!blank) {
+        SDL_DestroyTexture(splash_texture);
+        splash_texture = nullptr;
+        splash_state = 2;
+        fprintf(stderr, "host: mod splash ends (the game's first picture)\n");
+    }
+    return blank;
+}
+
+void draw_splash(const SDL_FRect &area)
+{
+    if (!splash_texture || area.w <= 0 || area.h <= 0) return;
+    float scale = area.w * 0.6f / splash_w;
+    if (splash_h * scale > area.h * 0.4f) scale = area.h * 0.4f / splash_h;
+    SDL_FRect at = {area.x + (area.w - splash_w * scale) / 2, area.y + (area.h - splash_h * scale) / 2,
+                    splash_w * scale, splash_h * scale};
+    SDL_RenderTexture(renderer, splash_texture, nullptr, &at);
+}
+
 void present_now(const void *pixels, int width, int height, int pitch)
 {
     if (in_background || !renderer) return;     // iOS: no drawing in the background
@@ -2172,6 +2383,24 @@ void present_now(const void *pixels, int width, int height, int pitch)
         int full[4];
         bool zoom = !ra2port_menu_shown() && !ra2port::movie_playing() && ra2_enh_map_shown(pic_w, pic_h, show, full);
         if (zoom != zoom_on || (zoom && ra2_enh_map_generation() != zoom_generation)) layout_dirty = true;
+        // The window's size and usable area as they are now, twice a second: a size read while the window was still
+        // changing (an iPad starting fullscreen read 1560x354 points, the picture drawn in a corner until the app
+        // went to the background and back) sends no resize event to correct it.
+        static Uint64 size_checked_ms = 0;
+        Uint64 now_ms = SDL_GetTicks();
+        if (!layout_dirty && window && now_ms - size_checked_ms >= 500) {
+            size_checked_ms = now_ms;
+            int ww = 0, wh = 0;
+            SDL_GetWindowSize(window, &ww, &wh);
+            hostos::Rect now = hostos::Rect{0, 0, (double)ww, (double)wh};
+            void *native = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr);
+            hostos::Rect r;
+            if (native && hostos::usable_rect(native, &r) && r.w > 0 && r.h > 0) now = r;
+            if (fabs(now.x - usable.x) > 0.5 || fabs(now.y - usable.y) > 0.5 || fabs(now.w - usable.w) > 0.5 || fabs(now.h - usable.h) > 0.5) {
+                fprintf(stderr, "host: window now %.0fx%.0f points (the layout had %.0fx%.0f): laid out again\n", now.w, now.h, usable.w, usable.h);
+                layout_dirty = true;
+            }
+        }
     }
     if (layout_dirty) update_layout();
     if (pixels) SDL_UpdateTexture(texture, nullptr, pixels, pitch);
@@ -2192,6 +2421,7 @@ void present_now(const void *pixels, int width, int height, int pitch)
         drawable_waiting = false;
     }
     float density = pixel_density();
+    bool splash = splash_wanted(pixels, width, height, pitch);
     // The picture (with_hd: and the HD vehicles' overlay; RA2_NATIVE_HD_COMPARE dumps it both ways).
     auto draw_picture = [&](bool with_hd) {
         bool hd_was = hd_shown;
@@ -2219,6 +2449,7 @@ void present_now(const void *pixels, int width, int height, int pitch)
             SDL_RenderTexture(renderer, texture, nullptr, &dst);
             if (hd_shown && hd_texture) SDL_RenderTexture(renderer, hd_texture, nullptr, &dst);
         }
+        if (splash) draw_splash(dst);
         draw_overlay(density);
         hd_shown = hd_was;
     };
@@ -3069,6 +3300,15 @@ void ra2_host_set_fullscreen(bool on) { set_fullscreen(on); }
 bool ra2_host_is_fullscreen() { return is_fullscreen(); }
 // A touch host (iOS): fullscreen is decided by the display (the Fullscreen row shows Automatic).
 bool ra2_host_touch() { return touch_ui || SDL_HasScreenKeyboardSupport(); }
+// Enhancements > Long press time (enhancements.cpp apply): the touch gestures' hold (touch.cpp).
+void ra2_host_set_touch_hold(int ms) { touch::set_hold_ms(ms); }
+// Enhancements > One-shot orders (enhancements.cpp apply): Fire, Move and A-Move off after one touch
+// on the map (release_modes); Add stays on either way.
+void ra2_host_set_touch_oneshot(bool on)
+{
+    if (on != oneshot_orders) fprintf(stderr, "touch: one-shot orders %s\n", on ? "on" : "off");
+    oneshot_orders = on;
+}
 
 void ra2_install_sdl_host()
 {
@@ -3077,6 +3317,10 @@ void ra2_install_sdl_host()
     if (const char *v = getenv("RA2_NATIVE_IGNORE_FOCUS")) ignore_system_focus = *v == '1';
     // Touches make their own gestures (touch.cpp), never SDL's mouse.
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    // An Apple Pencil is a mouse (its hover moves the cursor, its tip is the left button), never a
+    // finger as well: SDL sent each tip both ways, and the gesture's tap clicked a second time
+    // after the mouse's click (user report: the pencil clicked by itself).
+    SDL_SetHint(SDL_HINT_PEN_TOUCH_EVENTS, "0");
     touch_ui = SDL_HasScreenKeyboardSupport();
     if (const char *v = getenv("RA2_NATIVE_TOUCH_UI")) touch_ui = *v == '1';
     if (const char *v = getenv("RA2_NATIVE_CHECKPOINT_SECONDS")) {
@@ -3102,6 +3346,11 @@ void ra2_sdl_host_options(bool app, bool fullscreen, void (*on_quit)())
 }
 // The touch app (iOS, main.cpp; Scout1248): checkpoints when it goes to the background and
 // every `checkpoint_seconds` of play.
+// The app's step at the main menu (main.cpp: a restart waiting for it, tests).
+void ra2_sdl_host_main_menu_handler(void (*idle)())
+{
+    main_menu_idle = idle;
+}
 void ra2_sdl_host_touch_options(int checkpoint_seconds)
 {
     checkpoints = true;

@@ -51,8 +51,15 @@ def read(path):
 FIXUPS_PATH = ROOT / 'yr/fixups.json'
 
 
-def load_fixups():
-    rows = json.loads(FIXUPS_PATH.read_text())['fixups']
+def load_fixups(extra=()):
+    """yr/fixups.json's rows, then each extra file's (an engine extension's fixups.json: RA2_YR_EXTENSION); an "append"
+    names a file in the glue folder beside its fixups file (yr/glue, ares/glue)."""
+    rows = []
+    for path in (FIXUPS_PATH,) + tuple(Path(p) for p in extra):
+        for r in json.loads(path.read_text())['fixups']:
+            r['glue_dir'] = path.parent / 'glue'
+            r['glue_name'] = (path.parent.name + '/glue') if path != FIXUPS_PATH else 'yr/glue'
+            rows.append(r)
     for r in rows:
         r['hits'] = 0
         if r.get('skip_unit') or 'append' in r:
@@ -96,7 +103,7 @@ def apply_fixups(key, text, fixups):
     # unit's includes and declarations (a native draft of a function the tree leaves unmatched).
     for r in fixups:
         if 'append' in r and r['file'].lower() == key.lower():
-            text += '\n#line 1 "yr/glue/%s"\n' % r['append'] + (ROOT / 'yr/glue' / r['append']).read_text(encoding='latin-1')
+            text += '\n#line 1 "%s/%s"\n' % (r['glue_name'], r['append']) + (r['glue_dir'] / r['append']).read_text(encoding='latin-1')
             r['hits'] += 1
     return text
 
@@ -142,6 +149,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True)
     ap.add_argument('--only', default='', help='comma-separated src names (probe runs)')
+    ap.add_argument('--extra-fixups', action='append', default=[], help='another fixups file (ares/fixups.json)')
     a = ap.parse_args()
     out = Path(a.out)
     headers = {}
@@ -151,7 +159,7 @@ def main():
                 headers[h.relative_to(base).as_posix().lower()] = h
     # case-insensitive includes (VC6 on Windows): the overlay keeps each header under its
     # lower-case name and the original spelling (a symlink would not survive every checkout).
-    fixups = load_fixups()
+    fixups = load_fixups(a.extra_fixups)
     texts = {k: native_units.port(apply_fixups('hdr/' + k, read(p), fixups)) for k, p in headers.items()}
     for k, text in texts.items():
         emit(out / 'hdr' / k, text)

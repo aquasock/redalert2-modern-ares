@@ -86,6 +86,15 @@ glue files carry text written from the decompilation's Red Alert 2 native tree (
 `member_aliases.tsv` are names and addresses of gamemd.exe, no bytes; the port reads the user's own `gamemd.exe` at
 run time as it reads `game.exe`.
 
+## Vendored archive library: `vendor/libarchive`
+
+- `vendor/libarchive`: **libarchive** 3.8.11 (libarchive/libarchive), the library's C sources (`libarchive/*.c`,
+  `*.h`) and `COPYING` from the release `libarchive-3.8.11.tar.xz` (SHA-256 in `PIN`), unchanged; no tests,
+  tools or docs. BSD-2-Clause (a few files also UC Regents 3-clause, public domain, or CC0/OpenSSL/Apache-2.0, as
+  `COPYING` lists): GPL-compatible. Built on the Mac and iOS into the app's host code (CMakeLists.txt) with the
+  port's `platform/sdl/libarchive/config.h` (zlib only); mod import reads `.rar` (RAR4 and RAR5) with it
+  (`platform/sdl/mod_import.cpp`). The release signature was not checked (its key was not at hand).
+
 ## Linked libraries
 
 | Library | Version | Licence | Use |
@@ -122,3 +131,11 @@ and the vendored trees' from their `PIN` files) and the release `README.txt` (pa
 repository owner on 2026-11-24 and made with an image generator. It contains no artwork taken from the game or
 from Electronic Arts. `packaging/make_icon.py` copies it into the Mac, iOS and Windows bundles; its drawn shapes
 remain only for the Yuri's Revenge stand-alone app (`--yr`).
+
+## Ares for Yuri's Revenge: `vendor/antares` (local subproject, not for distribution)
+
+- `vendor/antares`: **Antares** (Phobos-developers/Antares), an open reconstruction of Ares 3.0p1, at commit
+  `792ead301dab508f29d810590489dbf2ab3a76e6`, with its **YRpp** submodule (Phobos-developers/YRpp) at `ef1c565ade4a9233177a7949034ed7bd245259f3`; `.git`
+  removed, every file in `PIN`. Antares carries Ares's 4-clause BSD licence (`vendor/antares/LICENSE`), whose
+  advertising clause is generally held incompatible with the GPL-3.0 this project is under; YRpp carries no licence.
+  The port's work on it (`ares/`) is for personal builds only and is not offered upstream until that is settled.

@@ -10,11 +10,15 @@ by game state in the harness-input log (link/harness_input.cpp):
   attack-move  a tank tapped, the toolbar's A-Move (item 3, as its button sends it) turned on, then
                a tap on the ground: the tank has the attack-move order pending (FootClass +0x4B4 =
                0x1D, ':p29') and is moving (frame 250); it arrives (frame 400: guarding, no order).
-               A-Move stays on (lane C10: a toggle like Fire, Move and Add), so a second tap on
-               another spot is a second attack-move (frame 450: ':p29' again, moving). A-Move
-               tapped again turns it off, and the next tap is a plain move (frame 650: moving, no
-               pending order). Each order gets 200 frames (they arrive in about 100; the skirmish's
-               start positions vary between runs).
+               With Enhancements > One-shot orders off (oneshot=off; lane C10: a toggle like Fire,
+               Move and Add) A-Move stays on, so a second tap on another spot is a second
+               attack-move (frame 450: ':p29' again, moving). A-Move tapped again turns it off, and
+               the next tap is a plain move (frame 650: moving, no pending order). Each order gets
+               200 frames (they arrive in about 100; the skirmish's start positions vary between
+               runs).
+  attack-move-oneshot  One-shot orders on (the default; PR 11 review): the same first attack-move
+               (frame 250), then A-Move is off after that one order ('host: one-shot modes off'),
+               so the second tap is a plain move (frame 450: moving, no pending order).
 
 Both failed when a touch's press reached the game before its mouse thread had read the pointer's
 new position (host.cpp kPointerSeenMs).
@@ -40,7 +44,7 @@ new position (host.cpp kPointerSeenMs).
   cross-mouse     The same as mouse clicks with Classic: the original's clicks (the GI selected
                   moves to Tanya and stays selected): the touch rule leaves a mouse alone.
 
-  touch_input.py --case two-finger|attack-move|modern|team-hold|second-classic|second-modern|cross-classic|cross-modern|cross-mouse --binary <ra2-native> --data-dir <installed RA2>
+  touch_input.py --case two-finger|attack-move|attack-move-oneshot|modern|team-hold|second-classic|second-modern|cross-classic|cross-modern|cross-mouse --binary <ra2-native> --data-dir <installed RA2>
                  --game-exe <game.exe> [--log <file>]
 
 Without the data folder or game.exe it exits 77 (skipped), as native-census; so does the Windows
@@ -70,6 +74,11 @@ SCRIPTS = {
                     '405 tdown @MTNK-4,4', '405 tup @MTNK-4,4',
                     '605 toolbar 3',
                     '610 tdown @MTNK+4,-3', '610 tup @MTNK+4,-3'],
+    # One-shot orders on (the default): A-Move gives one order, then the next tap is a plain move.
+    'attack-move-oneshot': ['100 tdown @MTNK', '100 tup @MTNK',
+                            '200 toolbar 3',
+                            '205 tdown @MTNK+6,2', '205 tup @MTNK+6,2',
+                            '405 tdown @MTNK-4,4', '405 tup @MTNK-4,4'],
     # Controls: Modern (lane C16; RA2_NATIVE_ENHANCEMENTS=controls=modern): a tap selects, a
     # two-finger tap (a right click) on the ground orders the move and keeps the selection, a tap
     # on the ground deselects without an order; A-Move (Ctrl and Shift held) keeps its taps as
@@ -106,10 +115,12 @@ SCRIPTS['cross-mouse'] = ['20 click @E1', '60 click @TANY']
 # Cases that load the original's own save of a mission instead of a skirmish (C18).
 SAVES = {'cross-classic': 'ALL02S.sav', 'cross-modern': 'ALL02S.sav', 'cross-mouse': 'ALL02S.sav'}
 # The run's last frame per case (each tank order takes under 100 frames to arrive).
-FRAMES = {'two-finger': 240, 'attack-move': 660, 'modern': 620, 'second-classic': 380, 'second-modern': 380,
+FRAMES = {'two-finger': 240, 'attack-move': 660, 'attack-move-oneshot': 460, 'modern': 620, 'second-classic': 380, 'second-modern': 380,
           'team-hold': 560, 'cross-classic': 180, 'cross-modern': 180, 'cross-mouse': 120}
 # Extra environment per case.
-ENV = {'modern': {'RA2_NATIVE_ENHANCEMENTS': 'controls=modern'},
+ENV = {'attack-move': {'RA2_NATIVE_ENHANCEMENTS': 'oneshot=off'},   # A-Move sticky until tapped again
+       'attack-move-oneshot': {'RA2_NATIVE_ENHANCEMENTS': 'oneshot=on'},
+       'modern': {'RA2_NATIVE_ENHANCEMENTS': 'controls=modern'},
        'second-classic': {'RA2_NATIVE_ENHANCEMENTS': 'controls=classic'},
        'second-modern': {'RA2_NATIVE_ENHANCEMENTS': 'controls=modern'},
        'cross-classic': {'RA2_NATIVE_ENHANCEMENTS': 'controls=classic'},
@@ -124,12 +135,17 @@ def tank(state):
     return (int(m.group(1)), (int(m.group(2)), int(m.group(3))), m.group(4)) if m else None
 
 
-def attack_move_problems(st):
-    """The attack-move case's checks (MISSION_MOVE 2, MISSION_GUARD 5; order 29 attack-move)."""
-    want = [(250, 'first attack-move', lambda t: t[2] == '29' and t[0] == 2),
-            (400, 'first attack-move arrived', lambda t: t[2] is None and t[0] == 5),
-            (450, 'second attack-move', lambda t: t[2] == '29' and t[0] == 2),
-            (650, 'plain move after A-Move off', lambda t: t[2] is None and t[0] == 2)]
+def attack_move_problems(st, case='attack-move'):
+    """The attack-move cases' checks (MISSION_MOVE 2, MISSION_GUARD 5; order 29 attack-move)."""
+    if case == 'attack-move-oneshot':
+        want = [(250, 'first attack-move', lambda t: t[2] == '29' and t[0] == 2),
+                (400, 'first attack-move arrived', lambda t: t[2] is None and t[0] == 5),
+                (450, 'plain move after the one-shot A-Move', lambda t: t[2] is None and t[0] == 2)]
+    else:
+        want = [(250, 'first attack-move', lambda t: t[2] == '29' and t[0] == 2),
+                (400, 'first attack-move arrived', lambda t: t[2] is None and t[0] == 5),
+                (450, 'second attack-move', lambda t: t[2] == '29' and t[0] == 2),
+                (650, 'plain move after A-Move off', lambda t: t[2] is None and t[0] == 2)]
     problems = []
     for frame, what, ok in want:
         t = tank(st.get(frame))
@@ -315,7 +331,9 @@ def main():
             if last[0] != 0:
                 problems.append('after the two-finger tap %d objects are still selected' % last[0])
         else:
-            problems += attack_move_problems(st)
+            problems += attack_move_problems(st, a.case)
+            if a.case == 'attack-move-oneshot' and 'host: one-shot modes off after their tap' not in out:
+                problems.append('A-Move was not turned off after its tap (no "host: one-shot modes off")')
     for l in bad[:20]:
         print('  ' + l)
     if problems:

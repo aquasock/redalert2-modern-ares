@@ -24,6 +24,7 @@ void RB_Enhancements_Button_Text(HWND options);
 // (platform/sdl/enhancements.cpp, ra2_enh_*).
 // ---------------------------------------------------------------------------------------------
 extern "C" void ra2port_native_page(int on);          // port/src/native_dialogs.cpp
+extern "C" void ra2port_native_page_rows(int rows);   // the same: the rows the template holds
 extern "C" int ra2_enh_rows(void);
 extern "C" const char *ra2_enh_label(int);
 extern "C" const char *ra2_enh_help(int);
@@ -36,10 +37,23 @@ extern "C" const char *ra2_enh_preset(void);
 extern "C" void ra2_enh_begin(void);
 extern "C" void ra2_enh_set_preset(int);
 extern "C" void ra2_enh_accept(void);
+// The Mod settings page (lane C16): the same dialog made again with its own rows (ra2_enh_take_reopen, ra2_enh_poll),
+// its title, heading and middle buttons the host's; after an accept that restarts the game from the main menu the
+// Options dialog closes too (ra2_enh_take_close_options).
+extern "C" int ra2_enh_take_reopen(void);
+extern "C" int ra2_enh_poll(void);
+extern "C" int ra2_enh_take_close_options(void);
+extern "C" const char *ra2_enh_title(void);
+extern "C" const char *ra2_enh_heading(void);
+extern "C" const char *ra2_enh_button_label(int);
+extern "C" void ra2_enh_button(int);
+extern "C" int ra2_enh_ok(void);
+extern "C" int ra2_enh_cancel(void);
+extern "C" int ra2_enh_test_open_options(void);
 namespace OwnerDraw { bool __fastcall WS_Save_Dialog_Values(HWND dialog); }   // RA2 0x005E5FC0: the column slides out
 
 namespace {
-const int kEnhRows = 11;            // rows the template has (port/src/native_dialogs.cpp)
+const int kEnhRows = 16;            // rows the template can have (port/src/native_dialogs.cpp: eleven, more on a touch host)
 const int kEnhLabel = 0x7F20, kEnhDropdown = 0x7F10, kEnhPresetText = 0x7F40;
 const int kEnhOriginal = 0x7F00, kEnhEnhanced = 0x7F01, kEnhOk = 0x7F02, kEnhCancel = 0x7F03;
 const int kEnhHint = 0x695, kEnhTitle = 0x694, kEnhHeading = 0x7F7E, kEnhRowHelp = 0x7F70;
@@ -91,12 +105,14 @@ BOOL CALLBACK RB_Enhancements_Proc(HWND window, UINT message, WPARAM wparam, LPA
 	int *result = (int *)ra2port_get_dialog_user(window);
 	switch (message) {
 		case OD_SUBCLASSED:
-			Enh_Set_Text(window, kEnhTitle, "Enhancements");
-			Enh_Set_Text(window, kEnhHeading, "Native additions (not in the original game)");
+			Enh_Set_Text(window, kEnhTitle, ra2_enh_title());
+			Enh_Set_Text(window, kEnhHeading, ra2_enh_heading());
 			Enh_Set_Wide(window, kEnhOk, StringTable::LoadString("GUI:Ok", NULL, __FILE__, __LINE__));
 			Enh_Set_Wide(window, kEnhCancel, StringTable::LoadString("GUI:Cancel", NULL, __FILE__, __LINE__));
-			Enh_Set_Text(window, kEnhOriginal, "Original");
-			Enh_Set_Text(window, kEnhEnhanced, "Enhanced");
+			Enh_Set_Text(window, kEnhOriginal, ra2_enh_button_label(0));
+			Enh_Set_Text(window, kEnhEnhanced, ra2_enh_button_label(1));
+			if (!*ra2_enh_button_label(0)) ShowWindow(GetDlgItem(window, kEnhOriginal), SW_HIDE);
+			if (!*ra2_enh_button_label(1)) ShowWindow(GetDlgItem(window, kEnhEnhanced), SW_HIDE);
 			Enh_Fill(window);
 			Enh_Refresh(window);
 			fprintf(stderr, "enhancements: page shown (%d rows)\n", Enh_Count());
@@ -108,19 +124,20 @@ BOOL CALLBACK RB_Enhancements_Proc(HWND window, UINT message, WPARAM wparam, LPA
 				if (code != CBN_SELCHANGE) return 0;
 				enh_hint_row = id - kEnhDropdown;
 				ra2_enh_set_value(enh_hint_row, (int)SendMessage(GetDlgItem(window, id), CB_GETCURSEL, 0, 0));
-				Enh_Refresh(window);
+				if (ra2_enh_take_reopen()) { if (result) *result = 2; }
+				else Enh_Refresh(window);
 				return 0;
 			}
 			if (code != 0) return 0;
 			if (id == kEnhOriginal || id == kEnhEnhanced) {
-				ra2_enh_set_preset(id == kEnhEnhanced);
+				ra2_enh_button(id == kEnhEnhanced);
 				enh_hint_row = -1;
-				Enh_Refresh(window);
+				if (ra2_enh_take_reopen()) { if (result) *result = 2; }
+				else Enh_Refresh(window);
 			} else if (id == kEnhOk) {
-				ra2_enh_accept();
-				if (result) *result = 1;
+				if (result) *result = ra2_enh_ok() ? 1 : 2;
 			} else if (id == kEnhCancel) {
-				if (result) *result = 0;
+				if (result) *result = ra2_enh_cancel() ? 0 : 2;
 			}
 			return 0;
 		}
@@ -143,23 +160,34 @@ void RB_Run_Enhancements(HWND options)
 		fprintf(stderr, "enhancements: the Options column %s\n", slid ? "slid out" : "did not slide out");
 		ShowWindow(options, SW_HIDE);
 	}
-	ra2port_native_page(1);
-	HWND dialog = OwnerDraw::Begin_Dialog(IDD_OPT_MAIN, (DLGPROC)RB_Enhancements_Proc);
-	ra2port_native_page(0);
-	if (!dialog) {
-		if (options) ShowWindow(options, SW_SHOW);
-		return;
-	}
-	ra2port_set_dialog_user(dialog, &result);
-	OwnerDraw::Display_Dialog(dialog);
-	while (result < 0) {
-		if (OwnerDraw::Dialog_Message_Handler() == true) break;
-		Title_Screen_Restore();
-	}
-	OwnerDraw::End_Dialog(dialog);
+	// result 2: the page's rows changed (the Mod settings page opened or closed, another mod, an Add done): the
+	// page is made again with them.
+	do {
+		result = -1;
+		ra2port_native_page_rows(Enh_Count());
+		ra2port_native_page(1);
+		HWND dialog = OwnerDraw::Begin_Dialog(IDD_OPT_MAIN, (DLGPROC)RB_Enhancements_Proc);
+		ra2port_native_page(0);
+		if (!dialog) {
+			if (options) ShowWindow(options, SW_SHOW);
+			return;
+		}
+		ra2port_set_dialog_user(dialog, &result);
+		OwnerDraw::Display_Dialog(dialog);
+		while (result < 0) {
+			if (OwnerDraw::Dialog_Message_Handler() == true) break;
+			Title_Screen_Restore();
+			int poll = ra2_enh_poll();     // an Add finished meanwhile (iOS: the Files picker); a test's Ok
+			if (poll) result = poll;
+		}
+		OwnerDraw::End_Dialog(dialog);
+		if (result == 2) enh_hint_row = -1;
+	} while (result == 2);
 	if (options) {
 		ShowWindow(options, SW_SHOW);
 		InvalidateRect(options, NULL, FALSE);
+		// The game starts again from the main menu for the mod chosen: the Options dialog's Back (0x686).
+		if (result == 1 && ra2_enh_take_close_options()) PostMessage(options, WM_COMMAND, 0x686, 0);
 	}
 	fprintf(stderr, "enhancements: page closed (%s)\n", result == 1 ? "accept" : "cancel");
 }
@@ -167,4 +195,6 @@ void RB_Run_Enhancements(HWND options)
 void RB_Enhancements_Button_Text(HWND options)
 {
 	Enh_Set_Text(options, 0x7F80, "Enhancements");
+	// Tests (RA2_NATIVE_TEST_OPEN_MODS): the Options dialog's Enhancements button pressed once, the Mod settings page next.
+	if (ra2_enh_test_open_options()) PostMessage(options, WM_COMMAND, 0x7F80, 0);
 }

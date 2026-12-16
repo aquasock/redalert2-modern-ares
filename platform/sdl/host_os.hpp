@@ -9,6 +9,7 @@
 #pragma once
 #include <stdint.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hostos {
@@ -65,6 +66,10 @@ bool imports_game_files();
 // folder is readable (inside the picker's security scope), on the main thread.
 // False when no picker can be shown (macOS uses SDL's dialogs).
 bool pick_import_folder(void *native_window, void (*done)(void *user, const char *path), void *user);
+// The Mod settings page's Add on iOS (Options > Enhancements > Mod > Settings...): the Files picker for a folder, a .zip
+// or a .rar (a mod or a map pack), the callback as pick_import_folder's. False where there is none (the Mac uses SDL's
+// dialogs).
+bool pick_mod_source(void *native_window, void (*done)(void *user, const char *path), void *user);
 // The part of the window the game may draw in and take touches from, in window
 // points (Scout1248). iOS: the whole window (lane C13: the safe-area insets and
 // reserved regions the Simulator reports are not the iPhone Duo's, which has no
@@ -97,6 +102,11 @@ void toolbar_place(Rect usable);
 // A Windows touch host would supply both from its own host_windows file (a toolbar and a
 // button over the game window); the movie test and the Escape press are shared host code.
 void skip_button_create(void *native_window, void (*tapped)());
+// Apple Pencil Pro squeezes (iOS 17.5+, UIPencilInteraction on the game view): `squeezed` gets the
+// phase (0 began, 1 changed, 2 ended, 3 cancelled) and, while the pencil hovers, its window point
+// (points), on the main thread. A second call (the one-game app after a swap) replaces the callback.
+// Nothing elsewhere.
+void pencil_squeeze_watch(void *native_window, void (*squeezed)(int phase, bool hovering, double wx, double wy));
 void skip_button_show(bool show);
 // The Keys button in the menus (lane C10): a glass "Keys" capsule like Skip, placed by
 // keys_button_place (lane C12: beside the menu panel, not over its art). `tapped` runs on the main thread (the host turns the on-screen keyboard on or

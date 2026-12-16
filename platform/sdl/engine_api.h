@@ -21,7 +21,8 @@ struct ra2_engine_host {
                               // out: the window this engine leaves for the next
     int skip_intro;           // 1: a swap: no start-up movies (the logos, the intro)
     const char *toggle_label; // the main menu's toggle text: the other game's name
-    int swap;                 // out: 1 when the engine ended for the toggle (the other game next)
+    int swap;                 // out: 1 when the engine ended for the toggle (the other game next);
+                              // 2 when it ended to start again (the Mods screen's restart: the same game)
     int (*stop_threads)(void);// out (lane Y9): ends the threads the game left running (timers, the
                               // socket thread, the watchdog; waits for its own threads): the host
                               // calls it after the engine's exit handlers (Prog_End ends the mouse

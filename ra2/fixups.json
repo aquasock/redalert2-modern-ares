@@ -791,6 +791,12 @@
    "why": "Lane P12 (main's row at LoadOptionsClass's dialog loop, native/port/fixups.json row 437, codex4 R684; found by the parity audit): after TXT_ERROR_LOADING_GAME the original hides the load dialog again while its pending loop goes on, so after OK nothing of the dialog is left to click (Back hit no control). Natively the list is shown again, as in main's port. Not original behaviour. Lane P65 (the review of behaviour rows on exact code): LoadOptionsClass::Dialog is exact, so this changes the original's own behaviour; kept on purpose as the fix of the user's P12-loaderr (docs/regressions.md), not a portability row."
   },
   {
+   "file": "src/loaddlg.cpp",
+   "old": "\tbool loaded = Load_Game(file_name);",
+   "new": "\tvoid RB_Dialog_Screen_Load(bool before);   /* native: glue/zoom_native.inc (issue 15 part 1.3) */\n\tRB_Dialog_Screen_Load(true);\n\tbool loaded = Load_Game(file_name);\n\tRB_Dialog_Screen_Load(false);",
+   "why": "Issue 15 part 1.3 (a foldable iPhone's report: Red Alert 2's command bar gone after the in-game menu's Load, there after a main-menu load): LoadOptionsClass::Load_File 0x0053C690 runs Load_Game inside Special_Dialog's loop, where RB_Dialog_Screen (C16/P100) gave the screen the in-play dialogs' size; the load laid the game's interface out at that size (TabClass::Init_For_House's SlotTop and ButtonsLeft, Init_IO, the sidebar art) and kept it. The load runs at the screen's own size and the dialogs get theirs back after it (glue/zoom_native.inc RB_Dialog_Screen_Load); outside the in-play dialogs nothing changes. Not original code."
+  },
+  {
    "file": "src/savever.cpp",
    "append": "savever_native.inc",
    "why": "Lane P3: SaveVersionInfo's constructor (the unit defines it under SavegameInformation, saveload.h's declaration of the same class); Save_Game and the load dialog make one."

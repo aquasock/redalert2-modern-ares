@@ -108,7 +108,7 @@ scan_binaries() {   # <binary>...: no sampled piece of the player's game.exe / g
 need_notices() {   # <licenses folder> [windows]
   local f
   for f in LICENSE ra2-rebuild-LICENSE.md ra2-decomp-COPYING.md ra2-decomp-LICENSE tibsun-LICENSE.md THIRD_PARTY.md \
-           SOURCE.txt README.txt SDL3-LICENSE.txt ${2:+llvm-mingw-LICENSE.txt}; do
+           SOURCE.txt README.txt SDL3-LICENSE.txt libarchive-COPYING.txt ${2:+llvm-mingw-LICENSE.txt}; do
     [[ -s "$1/$f" ]] || die "$1/$f is missing"
   done
 }

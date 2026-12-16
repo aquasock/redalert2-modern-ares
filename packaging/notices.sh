@@ -28,6 +28,7 @@ mkdir -p "$out"
 /bin/cp -f "$root/vendor/ra2-decomp/LICENSE" "$out/ra2-decomp-LICENSE"
 /bin/cp -f "$root/vendor/tibsun/LICENSE.md" "$out/tibsun-LICENSE.md"
 /bin/cp -f "$root/THIRD_PARTY.md" "$out/THIRD_PARTY.md"
+/bin/cp -f "$root/vendor/libarchive/COPYING" "$out/libarchive-COPYING.txt"   # mod import's .rar reader (Mac, iOS)
 if [ -n "$sdl" ]; then
     [ -f "$sdl" ] || { echo "notices: no SDL3 licence at $sdl" >&2; exit 1; }
     /bin/cp -f "$sdl" "$out/SDL3-LICENSE.txt"
