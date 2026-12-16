@@ -67,7 +67,15 @@ def unit_data_symbols(objects):
     for batch in host_tools.batches(nm, objects, 300):
         text = subprocess.run(nm + batch, capture_output=True, text=True).stdout
         for line in text.splitlines():
-            path, _, rest = line.rpartition(': ')
+            # The path's separator depends on nm: llvm-nm and macOS's write "<path>: <value> <type> <name>",
+            # GNU binutils on Linux writes "<path>:<value> <type> <name>" with no space (measured on this
+            # machine: ".../wave.cpp.o:0000000000000000 W __clang_call_terminate"). Splitting on ": " alone
+            # left the path empty, so every symbol's object came out as '' and the unit resolved to the
+            # units directory itself (IsADirectoryError). Both spellings are accepted here.
+            path, sep, rest = line.rpartition(': ')
+            if not sep:
+                path, _, rest = line.rpartition(':')
+                rest = rest.strip()
             parts = rest.split()
             if len(parts) == 3 and parts[1] in 'SDBC':
                 out.setdefault(parts[2], path)
@@ -146,14 +154,20 @@ def main():
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--fresh', action='store_true')
     ap.add_argument('--report', type=Path)
+    ap.add_argument('--target', choices=('arm64', 'linux'), default='arm64',
+                    help='linux (--check only): the ELF build, whose x86_64 offsets must be offset_win64, the column '
+                         'yr_units.py binds under __x86_64__; the table itself is made on the Mac')
     a = ap.parse_args()
+    linux = a.target == 'linux'
+    if linux and not a.check:
+        ap.error('--target linux checks the table; make it on the Mac')
     build = a.build.resolve()
     gen = build / 'gen-yr'
     OL.GAME = 'yr'
     cache = gen / 'original_layouts'
     cache.mkdir(parents=True, exist_ok=True)
     win_cxx = a.win_cxx
-    if not win_cxx:
+    if not win_cxx and not linux:   # Linux: the Windows column is the table's, checked against linux64
         # The Windows column from llvm-mingw's compiler: RA2_LLVM_MINGW, else an extracted release under toolchains/.
         import glob, os
         roots = [os.environ['RA2_LLVM_MINGW']] if os.environ.get('RA2_LLVM_MINGW') else sorted(
@@ -172,6 +186,8 @@ def main():
     addresses = known()
     objects = [p for p in (gen / 'link_inputs.txt').read_text().split('\n') if '/yr_units_objs.dir/' in p]
     defined = unit_data_symbols(objects)
+    if linux:   # ELF names have no leading underscore; yr_original_data.cpp and the table spell Mach-O's
+        defined = {'_' + s: p for s, p in defined.items()}
     names = demangle(sorted(defined))
     # Owners: unit-defined objects whose name globals.tsv places, declared with a class type.
     owners = []
@@ -254,7 +270,7 @@ def main():
         for triple in ('arm64', 'win64'):
             if triple == 'win64' and not win_cxx:
                 continue
-            r = layouts(o['unit'], triple)
+            r = layouts(o['unit'], 'linux64' if linux else triple)
             natives[triple] = {l.path: l for l in OL.flatten(r, o['type'], triple, [])} if o['type'] in r else {}
         for sym, name, address in inner:
             rel = address - o['address']
@@ -273,7 +289,8 @@ def main():
                 t = OL.canonical(' '.join(w for w in decl[0].split() if w not in ('const', 'volatile')))
                 hit = next((p for p, (off, mt) in members(r32[o['type']]).items() if off == rel and mt in (t, typedefs.get(t))), None)
                 if hit:
-                    nat = [members(layouts(o['unit'], tr)[o['type']]).get(hit) if tr in natives else None
+                    nat = [members(layouts(o['unit'], 'linux64' if linux and tr == 'arm64' else tr)[o['type']]).get(hit)
+                           if tr in natives else None
                            for tr in ('arm64', 'win64')]
                     if nat[0] and (nat[1] or not win_cxx):
                         rows[sym] = [sym, name, '0x%08X' % address, o['symbol'], o['name'], o['unit'].name, str(rel),
@@ -301,6 +318,19 @@ def main():
         a.report.write_text(json.dumps(report, indent=1) + '\n')
     for c in report['conflicts']:
         print('yr_member_aliases: not merged:', c)
+    if a.check and linux:
+        # The Mac's rows, with this build's x86_64 offset (in the offset_arm64 slot) as the table's offset_win64.
+        table = {f[0]: f for f in (l.split('\t') for l in (OUT.read_text() if OUT.exists() else '').splitlines()
+                                   if l and not l.startswith(('#', 'symbol\t')))}
+        bad = sorted(s for s in set(rows) | set(table) if s not in rows or s not in table or
+                     rows[s][:7] + rows[s][9:] != table[s][:7] + table[s][9:] or rows[s][7] != table[s][8])
+        for s in bad:
+            print('yr_member_aliases: %s: build %s, table %s' % (s, rows.get(s), table.get(s)))
+        if bad:
+            print('yr_member_aliases: yr/data/member_aliases.tsv does not fit the Linux build')
+            sys.exit(1)
+        print('yr_member_aliases: %d rows; the Linux offsets are offset_win64' % len(rows))
+        return
     if a.check:
         if not OUT.exists() or OUT.read_text() != text:
             print('yr_member_aliases: yr/data/member_aliases.tsv is not what the build gives; rerun the tool')

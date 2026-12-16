@@ -81,7 +81,7 @@ void set_write_dir(const char *dir);
 // folder and the installation that exist, in reading order (FindFirstFileA lists them merged).
 void set_mod_dir(const char *dir);
 const char *mod_dir();
-// Map packs (the Mods screen): folders of loose map files, read layers after the mod's, in order.
+// Map packs (Options > Enhancements > Mod settings): folders of loose map files, read layers after the mod's, in order.
 void set_pack_dirs(const std::vector<std::string> &dirs);
 // The mod's file renames (its mod.ini [Renames]; Mental Omega's RULESMD.INI=RULESMO.INI,
 // EXPANDMD##.MIX=EXPANDMO##.MIX): a file name the game asks for that matches a pattern (any case;
@@ -212,6 +212,9 @@ void set_game_toggle(const char *label, void (*clicked)());
 void request_game_exit();
 // The main menu (the combined app's, with its game toggle) is the only dialog shown.
 bool main_menu_shown();
+// Presses a button of the main menu (its WM_COMMAND posted; the combined app's main menu, the one known by its game
+// toggle): tests (RA2_NATIVE_TEST_OPEN_MODS: Options). False without that menu.
+bool press_main_menu(long id);
 void set_skip_startup_movies(bool on);
 
 // File-system operations on the game's behalf (Scout1209 diagnostics): counted

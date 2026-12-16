@@ -85,13 +85,25 @@ def is_coff(path):
     return head[:2] == b'\x64\x86'
 
 
+def is_elf(path):
+    """An ELF object (the Linux build, lane L4), or an archive of them (RB_TARGET=linux, as is_coff's)."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(8)
+    except OSError:
+        return False
+    if head.startswith(b'!<arch>'):
+        return os.environ.get('RB_TARGET') == 'linux'
+    return head[:4] == b'\x7fELF'
+
+
 def nm_defined(paths):
-    """The external names objects define, in the Mach-O spelling (COFF names gain the leading underscore, as
-    tools/link_closure.py reads them on Windows)."""
+    """The external names objects define, in the Mach-O spelling (COFF and ELF names gain the leading underscore,
+    as tools/link_closure.py reads them on Windows and Linux)."""
     nm = [host_tools.tool('nm'), '-g', '--defined-only', '-j']
     out = ''.join(subprocess.run(nm + batch, capture_output=True, text=True).stdout
                   for batch in host_tools.batches(nm, paths, len(paths) or 1))
-    prefix = '_' if paths and is_coff(paths[0]) else ''
+    prefix = '_' if paths and (is_coff(paths[0]) or is_elf(paths[0])) else ''
     return sorted({prefix + s for s in out.split('\n') if s and not s.endswith(':')})
 
 

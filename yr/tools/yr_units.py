@@ -53,7 +53,7 @@ FIXUPS_PATH = ROOT / 'yr/fixups.json'
 
 def load_fixups(extra=()):
     """yr/fixups.json's rows, then each extra file's (an engine extension's fixups.json: RA2_YR_EXTENSION); an "append"
-    names a file in the glue folder beside its fixups file (yr/glue, <extension>/glue)."""
+    names a file in the glue folder beside its fixups file (yr/glue, ares/glue)."""
     rows = []
     for path in (FIXUPS_PATH,) + tuple(Path(p) for p in extra):
         for r in json.loads(path.read_text())['fixups']:
@@ -78,6 +78,7 @@ def load_fixups(extra=()):
 # The YR tree calls the Win32 macros SetWindowLong/GetWindowLong (the A forms); the RA2 tree's port
 # rewrites (native_units.py) recognise the A spelling when they make window-data storage
 # pointer-sized.
+QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
 WINDOW_LONG = re.compile(r'\b(Set|Get)WindowLong(?=\s*\()')
 
 
@@ -149,7 +150,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True)
     ap.add_argument('--only', default='', help='comma-separated src names (probe runs)')
-    ap.add_argument('--extra-fixups', action='append', default=[], help="another fixups file (an engine extension's, RA2_YR_EXTENSION)")
+    ap.add_argument('--extra-fixups', action='append', default=[], help='another fixups file (ares/fixups.json)')
     a = ap.parse_args()
     out = Path(a.out)
     headers = {}
@@ -166,6 +167,15 @@ def main():
         spelled = headers[k].relative_to(TIBSUN if str(headers[k]).startswith(str(TIBSUN)) else TREE / 'include').as_posix()
         if spelled != k:
             emit(out / 'hdr' / spelled, text)
+    # And under each spelling a quoted #include asks for (lane L1: Linux's file system tells case apart, the Mac's and
+    # Windows' do not; ra2-decomp's wsproto.h includes "_WSProto.h", TibSun's file is _wsproto.h).
+    asked = set()
+    for p in list(headers.values()) + list((TREE / 'src').rglob('*.cpp')):
+        asked.update(QUOTED_INCLUDE.findall(read(p)))
+    for name in sorted(asked):
+        k = name.lower()
+        if name != k and k in texts and '..' not in name and '\\' not in name:
+            emit(out / 'hdr' / name, texts[k])
     members = member_aliases()
     only = set(x for x in a.only.split(',') if x)
     units, skipped = [], []

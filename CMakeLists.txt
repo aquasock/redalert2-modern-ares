@@ -3,10 +3,22 @@
 # (vendored at vendor/ra2-rebuild, commit in its PIN) on an SDL3 platform layer. See README.md.
 #
 #   ./build.sh mac | ios simulator | ios device       (the usual way: configures, builds and packages)
+#   ./build.sh linux                                   (lane L1: Red Alert 2 for x86_64 Linux, build/linux/ra2-native)
 #   cmake -S . -B build/mac -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build/mac
 #   ctest --test-dir build/mac -L ra2-quick             (the played checks need RA2_DATA_DIR: the user's game)
 cmake_minimum_required(VERSION 3.24)
-project(redalert2_modern VERSION 0.1.4 LANGUAGES C CXX ASM)
+# Lane L1: the native Linux build compiles the units in clang's VC6 dialect (-fms-extensions, -fwritable-strings ...),
+# which GCC, the usual cc there, lacks: clang and clang++ unless CC / CXX, CMAKE_<LANG>_COMPILER or a toolchain file
+# (the Windows cross build's) name others. Before project(), which picks the compilers.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_TOOLCHAIN_FILE AND NOT DEFINED ENV{CMAKE_TOOLCHAIN_FILE})
+  if(NOT DEFINED CMAKE_C_COMPILER AND NOT DEFINED ENV{CC})
+    set(CMAKE_C_COMPILER clang)
+  endif()
+  if(NOT DEFINED CMAKE_CXX_COMPILER AND NOT DEFINED ENV{CXX})
+    set(CMAKE_CXX_COMPILER clang++)
+  endif()
+endif()
+project(redalert2_modern VERSION 0.1.5 LANGUAGES C CXX ASM)
 if(APPLE)
   # The host's Apple services (platform/sdl/host_apple.mm). Before SDL's directory, so it sees the language.
   enable_language(OBJCXX)
@@ -20,9 +32,20 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
   set(CMAKE_OSX_ARCHITECTURES arm64)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Lane L1: the native x86_64 Linux build (cmake/linux.cmake).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(RA2_LINUX ON)
+  # libc++ for every C++ object and the link (the port, the host, the glue and the units alike, so the C++ names they
+  # share have one ABI), as on the Mac and Windows: the units cannot take libstdc++ (ra2/tools/ra2_probe.py, lane L2).
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-stdlib=libc++>")
+  add_link_options(-stdlib=libc++)
+else()
+  set(RA2_LINUX OFF)
+endif()
 
 # SDL3: built statically from a source folder (required for iOS: no dylib may ship in an iOS app), else the
-# installed package (Homebrew's dylib on the Mac, bundled into the app by packaging/make_app.sh).
+# installed package (Homebrew's dylib on the Mac, bundled into the app by packaging/make_app.sh; the distribution's
+# libSDL3.so on Linux, lane L1).
 # The Mac release build (build.sh mac / mac-one, lane P98) also builds SDL from source, with the same deployment target
 # as the game (CMAKE_OSX_DEPLOYMENT_TARGET), so the app runs on Macs older than the one it was built on.
 set(RA2_SDL_SOURCE "" CACHE PATH "SDL 3.4.2 source folder to build (iOS and Windows; the Mac release build)")
@@ -71,6 +94,9 @@ endif()
 # The platform seams: Win32 / DirectDraw / DirectSound / Winsock / OLE and the VC6 C runtime surface the game
 # imports, implemented on POSIX and SDL3 under the same C names (port/). Built without the VC6 dialect.
 file(GLOB RA2_PORT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/port/src/*.cpp")
+if(RA2_LINUX)
+  list(FILTER RA2_PORT_SOURCES EXCLUDE REGEX "/os_apple\\.cpp$")   # lane L1: os_linux.cpp is Linux's
+endif()
 add_library(ra2_port STATIC ${RA2_PORT_SOURCES})
 target_include_directories(ra2_port PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/port/include")
 target_compile_options(ra2_port PRIVATE -Wall -Wno-unused-parameter -Wno-unused-function)
@@ -78,6 +104,10 @@ if(WIN32)
   # The x86_64 Windows build (cmake/llvm-mingw-x86_64.cmake): the port's Windows layer (platform/win).
   include(cmake/windows.cmake)
   ra2_windows_port()
+elseif(RA2_LINUX)
+  # The x86_64 Linux build (lane L1): the port's own os_linux.cpp (port/src, with the other sources) is its
+  # operating-system layer.
+  include(cmake/linux.cmake)
 endif()
 
 # The SDL host (platform/sdl): window, input, touch, the app's setup and the Enhancements page, in its game mode
@@ -89,8 +119,34 @@ if(APPLE)
   set_source_files_properties(platform/sdl/host_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 elseif(WIN32)
   list(APPEND ra2_host_sources platform/win/host_win.cpp)
+elseif(RA2_LINUX)
+  list(APPEND ra2_host_sources platform/linux/host_linux.cpp)   # lane L1: the host's Linux services
 endif()
-# libarchive (vendor/libarchive, BSD-2-Clause) on the Mac and iOS: mod import reads .rar (RAR4 and RAR5)
+# libarchive (vendor/libarchive, BSD-2-Clause, unchanged) on the Mac and iOS: mod import reads .rar (RAR4 and RAR5)
+# with it, and a .zip its own reader cannot (platform/sdl/mod_import.cpp). Only what reading those needs is built:
+# the read core (archive, entry, string, open by file name), the RAR, RAR5 and zip readers and what they call (PPMd
+# for RAR4 and zip, BLAKE2 for RAR5's checksums, CRC-32, zip's decryption hooks; deflate is the system's zlib). No
+# writer, disk reader or writer, other format, stream filter or external-program filter. Compiled into the host's
+# own sources, so each engine that carries the host carries it; its config.h is platform/sdl/libarchive/config.h.
+if(APPLE)
+  set(ra2_libarchive_sources
+    archive_acl.c archive_check_magic.c archive_entry.c archive_entry_sparse.c archive_entry_xattr.c archive_rb.c
+    archive_read.c archive_read_add_passphrase.c archive_read_open_filename.c archive_string.c
+    archive_string_sprintf.c archive_time.c archive_util.c archive_virtual.c
+    archive_read_support_format_rar.c archive_read_support_format_rar5.c archive_read_support_format_zip.c
+    archive_ppmd7.c archive_ppmd8.c archive_blake2s_ref.c archive_blake2sp_ref.c archive_crc32.c archive_cryptor.c
+    archive_hmac.c)
+  list(TRANSFORM ra2_libarchive_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/vendor/libarchive/libarchive/")
+  set_source_files_properties(${ra2_libarchive_sources} PROPERTIES
+    COMPILE_DEFINITIONS "HAVE_CONFIG_H;LIBARCHIVE_STATIC"
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/libarchive;${CMAKE_CURRENT_SOURCE_DIR}/vendor/libarchive/libarchive"
+    COMPILE_OPTIONS "-w")
+  list(APPEND ra2_host_sources ${ra2_libarchive_sources})
+  set_source_files_properties(platform/sdl/mod_import.cpp PROPERTIES
+    COMPILE_DEFINITIONS "RA2_HAVE_LIBARCHIVE=1;LIBARCHIVE_STATIC"
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/libarchive/libarchive")
+endif()
+# libarchive (vendor/libarchive, BSD-2-Clause) on the Mac and iOS: mod import reads .rar (RAR4 and RAR5) and .7z
 # with it (platform/sdl/mod_import.cpp). Compiled into the host's own sources, so each engine that carries the host
 # carries it (the link-closure tools see no new undefined names); its config.h is platform/sdl/libarchive/config.h
 # (zlib only, the system's).
@@ -159,9 +215,13 @@ option(RA2_NATIVE_YR "Also build yr-native, Yuri's Revenge from the pinned ra2-d
 # An engine extension for Yuri's Revenge, kept in its own folder or repository and built in by whoever builds
 # this (yr/yr.cmake): the folder's extension.cmake lists its sources, glue and fixup rows (docs/extensions.md).
 set(RA2_YR_EXTENSION "" CACHE PATH "Folder of a Yuri's Revenge engine extension to build in (it has an extension.cmake); empty: none")
-option(RA2_WITH_ARES "Shorthand: RA2_YR_EXTENSION is the Ares extension cloned beside this repository (../ra2yr-ares)" OFF)
+option(RA2_WITH_ARES "Shorthand: RA2_YR_EXTENSION is the Ares extension (../ra2yr-ares, or ./ares if present)" OFF)
 if(RA2_WITH_ARES AND NOT RA2_YR_EXTENSION)
-  get_filename_component(RA2_YR_EXTENSION "${CMAKE_CURRENT_SOURCE_DIR}/../ra2yr-ares" ABSOLUTE)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ares/extension.cmake")
+    set(RA2_YR_EXTENSION "${CMAKE_CURRENT_SOURCE_DIR}/ares")
+  else()
+    get_filename_component(RA2_YR_EXTENSION "${CMAKE_CURRENT_SOURCE_DIR}/../ra2yr-ares" ABSOLUTE)
+  endif()
 endif()
 option(RA2_NATIVE_COMBINED "Also build the combined app: Red Alert 2 and Yuri's Revenge in one (needs RA2_NATIVE_YR)" OFF)
 option(RA2_NATIVE_ONE_EXECUTABLE "Also build ra2yr-one: both engines linked into one executable (the iOS form)" OFF)
@@ -201,6 +261,13 @@ if(RA2_NATIVE_YR)
     # has -fno-strict-return by default; mingw's clang put a trap (int3) there (lane P19: Yuri's Revenge's
     # TechnoClass::VoiceDeploy at an MCV's deploy click, "Red Alert 2 stopped" on codex1's PC).
     target_compile_options(ra2_dialect INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fno-strict-return>")
+  elseif(RA2_LINUX)
+    # x86_64 Linux (lanes L2, L8, L10): the Red Alert 2 units' Linux flags (ra2/tools/ra2_probe.py): the VC6 dialect on
+    # mingw-w64 headers and glibc (platform/linux/dialect_linux.hpp), before the prelude, and a function that falls off
+    # its end returns as on the Mac.
+    target_compile_options(ra2_dialect BEFORE INTERFACE
+      "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/dialect_linux.hpp>")
+    target_compile_options(ra2_dialect INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fno-strict-return>")
   endif()
   # The host's Apple frameworks and zlib, and what link_closure.py counts as system.
   if(WIN32)
@@ -209,6 +276,10 @@ if(RA2_NATIVE_YR)
   elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(ra2_closure_frameworks Foundation UIKit UniformTypeIdentifiers AVFAudio CoreGraphics)
     set(RA2_NATIVE_CLOSURE_SYSTEM_LIBS "$<TARGET_FILE:SDL3-static>")
+  elseif(RA2_LINUX)
+    # Lane L1: no frameworks; the installed libSDL3.so (cmake/linux.cmake).
+    set(ra2_closure_frameworks "")
+    set(RA2_NATIVE_CLOSURE_SYSTEM_LIBS ${RA2_LINUX_SYSTEM_LIBS})
   else()
     set(ra2_closure_frameworks Foundation AppKit)
     if(TARGET SDL3-shared)
@@ -220,7 +291,7 @@ if(RA2_NATIVE_YR)
     endif()
   endif()
   set(ra2_host_frameworks "")
-  if(APPLE)
+  if(APPLE OR RA2_LINUX)
     set(ra2_host_frameworks -lz)
   endif()
   foreach(f IN LISTS ra2_closure_frameworks)
@@ -229,6 +300,8 @@ if(RA2_NATIVE_YR)
   set(ra2_original_layouts_target "")
   if(WIN32)
     set(ra2_original_layouts_target --target windows "--cxx=${CMAKE_CXX_COMPILER}")
+  elseif(RA2_LINUX)
+    set(ra2_original_layouts_target --target linux "--cxx=${CMAKE_CXX_COMPILER}")
   endif()
   if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # One iOS app bundle: TARGET's executable named EXE in EXE.app, bundle id ID, home-screen name NAME, the icon
@@ -313,3 +386,15 @@ set_tests_properties(commander-select PROPERTIES LABELS "ra2-quick;static")
 # Lane P75: place_legal aims by the footprint YR's step server reports (Allied 4's 2x2 robot control centre never placed).
 add_test(NAME commander-place COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/commander_place.py")
 set_tests_properties(commander-place PROPERTIES LABELS "ra2-quick;static")
+# Mod import (platform/sdl/mod_import.cpp, Mac): a .zip and a RAR4 and RAR5 .rar put in a Mods folder come out
+# as folders, names kept inside it, links skipped (tests/mod_import.py; mod-import-check is built by the first test).
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  add_executable(mod-import-check EXCLUDE_FROM_ALL tests/mod_import_check.cpp platform/sdl/mod_import.cpp
+                 ${ra2_libarchive_sources})
+  target_link_libraries(mod-import-check PRIVATE z)
+  add_test(NAME mod-import-build COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target mod-import-check)
+  set_tests_properties(mod-import-build PROPERTIES FIXTURES_SETUP mod_import LABELS "ra2-quick;static")
+  add_test(NAME mod-import COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/mod_import.py"
+           "$<TARGET_FILE:mod-import-check>")
+  set_tests_properties(mod-import PROPERTIES FIXTURES_REQUIRED mod_import LABELS "ra2-quick;static")
+endif()

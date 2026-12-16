@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods in the app (lane C16, mod support level 3): a .zip or .rar put in a Mods folder (on iOS the
 // app's Documents/Mods, which the Files app shows) is unpacked into a folder of its name at the app's
-// start (.rar, RAR4 and RAR5, through libarchive: vendor/libarchive), and a mod's optional mod.ini names and describes it for the Enhancements page's Mod row.
+// start (a .rar, RAR4 or RAR5, through libarchive: vendor/libarchive, Mac and iOS), and a mod's
+// optional mod.ini names and describes it for the Enhancements page's Mod row.
 // Native app code, not game code.
 //
 // mod.ini (optional, in the mod's folder, any case):
@@ -19,12 +20,19 @@
 #include <sys/stat.h>
 #include <string>
 #include <vector>
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
+// Linux (lane L7) unpacks a .zip as the Mac and iOS do: zlib is a system library there too
+// (Windows has none, so its Mods folder takes folders only).
 #include <zlib.h>
 #endif
 #ifdef RA2_HAVE_LIBARCHIVE
 #include <archive.h>
 #include <archive_entry.h>
+#include <locale.h>
+#include <xlocale.h>
+#endif
+#if defined(__linux__)
+#include <unistd.h>   // rmdir (the Mac's headers bring it in)
 #endif
 
 namespace {
@@ -70,7 +78,7 @@ bool safe_name(const std::string &name)
     return true;
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
 // Unpacks a .zip (stored and deflated entries; no ZIP64, no encryption) into folder. When every entry
 // sits in one top folder, that folder's contents go to folder (a zipped mod folder). False on an
 // archive it cannot read; nothing half written is left as the mod (the caller unpacks into a temporary
@@ -92,7 +100,7 @@ bool unzip(const std::string &zip, const std::string &folder)
     if (eocd == std::string::npos) return false;
     uint32_t entries = rd16(&data[eocd + 10]), dir_size = rd32(&data[eocd + 12]), dir_at = rd32(&data[eocd + 16]);
     if ((uint64_t)dir_at + dir_size > data.size()) return false;
-    struct Entry { std::string name; uint32_t method, comp, size, local; };
+    struct Entry { std::string name; uint32_t method, comp, size, local; bool link; };
     std::vector<Entry> list;
     size_t p = dir_at;
     for (uint32_t i = 0; i < entries; ++i) {
@@ -104,6 +112,8 @@ bool unzip(const std::string &zip, const std::string &folder)
         e.size = rd32(&data[p + 24]);
         uint16_t name_len = rd16(&data[p + 28]), extra = rd16(&data[p + 30]), comment = rd16(&data[p + 32]);
         e.local = rd32(&data[p + 42]);
+        // A symbolic link (a Unix zip: made by host 3, S_IFLNK in the external attributes' top half): skipped.
+        e.link = data[p + 5] == 3 && ((rd32(&data[p + 38]) >> 16) & 0170000) == 0120000;
         if (p + 46 + name_len > data.size()) return false;
         e.name.assign((const char *)&data[p + 46], name_len);
         p += 46 + name_len + extra + comment;
@@ -126,7 +136,7 @@ bool unzip(const std::string &zip, const std::string &folder)
     if (!make_dirs(folder)) return false;
     for (const Entry &e : list) {
         std::string name = one_top ? e.name.substr(top.size()) : e.name;
-        if (name.empty()) continue;
+        if (name.empty() || e.link) continue;
         std::string out = folder + "/" + name;
         if (name.back() == '/') {
             if (!make_dirs(out.substr(0, out.size() - 1))) return false;
@@ -279,6 +289,126 @@ void remove_tree(const std::string &path)
     }
     rmdir(path.c_str());
 }
+
+#ifdef RA2_HAVE_LIBARCHIVE
+// Unpacks a .rar (RAR4, RAR5; or a zip our reader cannot read) with libarchive, by unzip's rules: names
+// that stay inside folder, Finder's __MACOSX/ left out, one top folder stripped, plain files and folders
+// only (symbolic and hard links skipped). Two passes: the names first (for the top folder), then the data.
+// A header's ARCHIVE_WARN (a name not convertible, say) still gives an entry; an unusable name refuses the archive.
+bool unpack_libarchive_here(const std::string &path, const std::string &folder)
+{
+    auto open = [&]() -> struct archive * {
+        struct archive *a = archive_read_new();
+        archive_read_support_format_rar(a);
+        archive_read_support_format_rar5(a);
+        archive_read_support_format_zip(a);
+        if (archive_read_open_filename(a, path.c_str(), 65536) != ARCHIVE_OK) { archive_read_free(a); return nullptr; }
+        return a;
+    };
+    auto entry_name = [](struct archive_entry *e) {
+        const char *n = archive_entry_pathname_utf8(e);
+        if (!n) n = archive_entry_pathname(e);
+        std::string name = n ? n : "";
+        for (char &c : name) if (c == '\\') c = '/';
+        // A RAR keeps a folder's name without the zip's '/': add it, so a mod folder's own entry
+        // counts as that top folder.
+        if (archive_entry_filetype(e) == AE_IFDIR && !name.empty() && name.back() != '/') name += '/';
+        return name;
+    };
+    struct archive *a = open();
+    if (!a) return false;
+    std::vector<std::string> names;
+    struct archive_entry *e;
+    int r;
+    while ((r = archive_read_next_header(a, &e)) == ARCHIVE_OK || r == ARCHIVE_WARN) {
+        std::string name = entry_name(e);
+        if (name.compare(0, 9, "__MACOSX/") == 0) continue;
+        if (!safe_name(name)) { archive_read_free(a); return false; }
+        names.push_back(name);
+    }
+    archive_read_free(a);
+    if (r != ARCHIVE_EOF || names.empty()) return false;
+    std::string top;
+    bool one_top = true;
+    for (const std::string &n : names) {
+        size_t slash = n.find('/');
+        std::string first = slash == std::string::npos ? std::string() : n.substr(0, slash + 1);
+        if (first.empty() || (!top.empty() && first != top)) { one_top = false; break; }
+        top = first;
+    }
+    if (!make_dirs(folder) || !(a = open())) return false;
+    bool ok = true;
+    while (ok && ((r = archive_read_next_header(a, &e)) == ARCHIVE_OK || r == ARCHIVE_WARN)) {
+        std::string name = entry_name(e);
+        if (name.compare(0, 9, "__MACOSX/") == 0 || !safe_name(name)) continue;
+        if (one_top) name = name.substr(top.size());
+        while (!name.empty() && name.back() == '/') name.pop_back();
+        if (name.empty()) continue;
+        std::string out = folder + "/" + name;
+        mode_t type = archive_entry_filetype(e);
+        if (type == AE_IFDIR) { ok = make_dirs(out); continue; }
+        if (type != AE_IFREG || archive_entry_hardlink(e)) continue;        // links and devices: not a mod's
+        if (!make_dirs(out.substr(0, out.find_last_of('/')))) { ok = false; break; }
+        FILE *o = fopen(out.c_str(), "wb");
+        if (!o) { ok = false; break; }
+        const void *block;
+        size_t size;
+        la_int64_t offset;
+        while ((r = archive_read_data_block(a, &block, &size, &offset)) == ARCHIVE_OK) {
+            if (fseeko(o, offset, SEEK_SET) != 0 || fwrite(block, 1, size, o) != size) { ok = false; break; }
+        }
+        if (r != ARCHIVE_EOF) ok = false;
+        if (fclose(o) != 0) ok = false;
+    }
+    if (ok && r != ARCHIVE_EOF) ok = false;
+    if (!ok) fprintf(stderr, "mods: %s: %s\n", path.c_str(), archive_error_string(a) ? archive_error_string(a) : "unreadable");
+    archive_read_free(a);
+    return ok;
+}
+
+// RAR4 keeps Unicode names as UTF-16, which libarchive turns into the locale's character set: the app's is "C"
+// (ASCII), where such a name is lost. A UTF-8 locale for this thread, while unpacking, keeps them whole.
+bool unpack_libarchive(const std::string &path, const std::string &folder)
+{
+    locale_t utf8 = newlocale(LC_CTYPE_MASK, "UTF-8", (locale_t)0);
+    locale_t was = utf8 ? uselocale(utf8) : (locale_t)0;
+    bool ok = unpack_libarchive_here(path, folder);
+    if (utf8) {
+        uselocale(was);
+        freelocale(utf8);
+    }
+    return ok;
+}
+#endif
+
+#ifdef __APPLE__
+// Unpacks a mod's archive into folder: our own reader for a .zip, libarchive (where built) for a .rar and
+// for a .zip our reader cannot read (ZIP64, another method).
+bool unpack(const std::string &path, const std::string &folder)
+{
+    size_t len = path.size();
+    if (len > 4 && !strcasecmp(path.c_str() + len - 4, ".zip") && unzip(path, folder)) return true;
+#ifdef RA2_HAVE_LIBARCHIVE
+    remove_tree(folder);
+    return unpack_libarchive(path, folder);
+#else
+    return false;
+#endif
+}
+
+// A mod archive's name: <name>.zip, or <name>.rar where libarchive is built.
+bool archive_name(const char *name)
+{
+    size_t len = strlen(name);
+    if (name[0] == '.' || len < 5) return false;
+    const char *ext = name + len - 4;
+    if (!strcasecmp(ext, ".zip")) return true;
+#ifdef RA2_HAVE_LIBARCHIVE
+    if (!strcasecmp(ext, ".rar")) return true;
+#endif
+    return false;
+}
+#endif
 }  // namespace
 
 namespace mods {
@@ -286,15 +416,12 @@ namespace mods {
 int import_zips(const std::string &mods_dir)
 {
     int imported = 0;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
     DIR *d = opendir(mods_dir.c_str());
     if (!d) return 0;
     std::vector<std::string> zips;
-    while (struct dirent *e = readdir(d)) {
-        size_t len = strlen(e->d_name);
-        (void)len;
+    while (struct dirent *e = readdir(d))
         if (archive_name(e->d_name)) zips.push_back(e->d_name);
-    }
     closedir(d);
     for (const std::string &zip : zips) {
         std::string name = zip.substr(0, zip.size() - 4);
@@ -506,6 +633,43 @@ bool manifest(const std::string &mod_dir, std::string *name, std::string *descri
     }
     fclose(f);
     return found;
+}
+
+char game(const std::string &mod_dir)
+{
+    for (const auto &kv : ini_pairs(mod_dir, "Mod", false)) {
+        if (strcasecmp(kv.first.c_str(), "Game") != 0) continue;
+        std::string v = kv.second;
+        for (char &ch : v) ch = (char)tolower((unsigned char)ch);
+        if (v == "yr" || v == "yuri" || v == "yuri's revenge" || v == "ra2md" || v == "ra2yr") return 'y';
+        if (v == "ra2" || v == "redalert2" || v == "red alert 2") return 'r';
+    }
+    bool yr = false, ra2 = false;
+    if (DIR *d = opendir(mod_dir.c_str())) {
+        while (struct dirent *e = readdir(d)) {
+            std::string n = e->d_name;
+            for (char &ch : n) ch = (char)tolower((unsigned char)ch);
+            auto ends = [&](const char *x) { size_t k = strlen(x); return n.size() >= k && n.compare(n.size() - k, k, x) == 0; };
+            if (n == "gamemd.exe" || n == "ares.dll" || n == "syringe.exe" || n.rfind("ra2md.", 0) == 0 ||
+                ends("md.ini") || ends("md.mix") || n.rfind("expandmd", 0) == 0)
+                yr = true;
+            else if (n == "game.exe" || n == "ra2.mix" || n == "ra2.ini" || n == "rules.ini" || n == "art.ini" ||
+                     n == "ai.ini" || (n.size() == 12 && n.rfind("expand", 0) == 0 && isdigit((unsigned char)n[6]) &&
+                                       isdigit((unsigned char)n[7]) && ends(".mix")))   // expandNN.mix, not expandmo95.mix
+                ra2 = true;
+        }
+        closedir(d);
+    }
+    // mod.ini: made for Ares (Yuri's Revenge only), or renaming Yuri's Revenge's own files (Mental Omega's
+    // RULESMD.INI=RULESMO.INI; its folder has neither gamemd.exe nor, copied without its Windows files, Ares.dll).
+    if (!yr && needs_ares(mod_dir)) yr = true;
+    if (!yr)
+        for (const auto &kv : ini_pairs(mod_dir, "Renames", false)) {
+            std::string k = kv.first;
+            for (char &ch : k) ch = (char)tolower((unsigned char)ch);
+            if (k.find("md.") != std::string::npos || k.find("md##") != std::string::npos) { yr = true; break; }
+        }
+    return yr ? 'y' : ra2 ? 'r' : 0;
 }
 
 }  // namespace mods

@@ -130,12 +130,36 @@ def allowed_rects(w, h, cursor, game):
     return rects
 
 
+def density(path, width):
+    """Device pixels per window point in a scripted dump: the dump's width over the window's width in the last layout
+    line its run logged before it ("host: layout: ... in <w>x<h>", the window in points); 1 when none is found.
+    Lane L12: a window dump is the window's device pixels (host.cpp present_now, SDL_RenderReadPixels), so on a 2x
+    Linux desktop a 1440x900 window gives 2880x1800 pictures, and the game screen and the cursor below (in points)
+    are scaled by it. A run at one device pixel a point (where this check was written) gives 1 and is unchanged."""
+    n = re.match(r'^win\.(\d+)\.bmp$', os.path.basename(path))
+    log = os.path.join(os.path.dirname(path), 'run.log')
+    if not n or not os.path.exists(log):
+        return 1
+    points = None
+    for line in open(log, errors='replace'):
+        m = re.match(r'^host: layout: .* in (\d+)x(\d+)$', line)
+        if m:
+            points = int(m.group(1))
+        elif line.strip() == 'host: window dump %s' % n.group(1):
+            break
+    return width / points if points else 1
+
+
 def compare(a_path, b_path, cursor, game=None):
     """(differing tiles, compared tiles, margin pixels lit) of picture a against b; sizes must agree."""
     wa, ha, pa = read_bmp(a_path)
     wb, hb, pb = read_bmp(b_path)
     if (wa, ha) != (wb, hb):
         return None, 'sizes differ (%dx%d against %dx%d)' % (wa, ha, wb, hb)
+    d = density(a_path, wa)
+    if d != 1:
+        game = game or (wa / d, ha / d)
+        cursor = cursor and (cursor[0] * d, cursor[1] * d)
     rects = allowed_rects(wa, ha, cursor, game)
     bad = total = 0
     for ty in range(0, ha, 8):

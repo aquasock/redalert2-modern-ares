@@ -66,6 +66,10 @@ bool imports_game_files();
 // folder is readable (inside the picker's security scope), on the main thread.
 // False when no picker can be shown (macOS uses SDL's dialogs).
 bool pick_import_folder(void *native_window, void (*done)(void *user, const char *path), void *user);
+// The Mod settings page's Add on iOS (Options > Enhancements > Mod > Settings...): the Files picker for a folder, a .zip
+// or a .rar (a mod or a map pack), the callback as pick_import_folder's. False where there is none (the Mac uses SDL's
+// dialogs).
+bool pick_mod_source(void *native_window, void (*done)(void *user, const char *path), void *user);
 // The part of the window the game may draw in and take touches from, in window
 // points (Scout1248). iOS: the whole window (lane C13: the safe-area insets and
 // reserved regions the Simulator reports are not the iPhone Duo's, which has no
@@ -98,49 +102,11 @@ void toolbar_place(Rect usable);
 // A Windows touch host would supply both from its own host_windows file (a toolbar and a
 // button over the game window); the movie test and the Escape press are shared host code.
 void skip_button_create(void *native_window, void (*tapped)());
-// The Mods screen (iOS; user request): a glass "Mods" button under Keys on the main menu, and the sheet
-// it opens: the game's mod (one, or none), its map packs (each on or off), Add (a folder or .zip from the
-// Files picker into Documents/Mods or Documents/MapPacks), and Apply, which hands the choice back (the
-// host saves it and starts the game again). `load` gives the lists (again after each Add).
-// A mod's game modes and lobby options (ra2port::game_modes): the Mods screen's "Game mode" row and its options
-// under the mod chosen, for skirmish games.
-struct ModsGameMode {
-    std::string name, label;                                   // name: kept in the settings; label: shown
-    std::vector<std::pair<std::string, std::string>> forced;   // option name -> the value the mode forces
-};
-struct ModsGameOption {
-    std::string name, label, tooltip;
-    bool checkbox = true;              // else a drop-down of items
-    std::vector<std::string> items;
-    std::string def;                   // "true"/"false" or the drop-down's index
-};
-struct ModsEntry {
-    std::string folder, title, description;
-    bool needs_ares = false;   // made for Ares (mods::needs_ares)
-    bool ares = false;         // the per-mod setting: run it with Ares
-    std::vector<ModsGameMode> modes;         // empty: no game modes (no picker)
-    std::vector<ModsGameOption> options;
-    std::string mode;                        // the mode chosen (a name in modes)
-    std::vector<std::string> option_values;  // each option's value chosen (options order)
-};
-struct ModsModel {
-    std::string game;                    // "Red Alert 2" or "Yuri's Revenge"
-    std::vector<ModsEntry> mods, packs;
-    std::string mod;                     // the folder of the mod running ("": none)
-    std::vector<std::string> packs_on;   // the folders of the packs on
-    bool ares_game = false;              // Yuri's Revenge: mods may use Ares (the per-mod switch is shown)
-    bool ares_available = false;         // this build has Ares (an engine extension: RA2_HAVE_ARES, docs/extensions.md)
-    // Saves a mod's game mode and option values (each ModsEntry's mode and option_values as changed), before
-    // apply; the running mod's is used from the next game on, without a restart. Null: no game modes here.
-    void (*save_game_mode)(const std::string &folder, const std::string &mode, const std::vector<std::string> &values) = nullptr;
-};
-// icon_only: the puzzle-piece symbol alone in a glass circle (Yuri's Revenge: its main menu has no room for the title).
-void mods_button_create(void *native_window, void (*tapped)(), bool icon_only);
-void mods_button_show(bool show);
-// apply's `ares`: the per-mod Ares setting of each mod listed (folder → on), saved whatever mod is chosen.
-bool mods_screen_present(void *native_window, ModsModel (*load)(),
-                         void (*apply)(const std::string &mod, const std::vector<std::string> &packs,
-                                       const std::vector<std::pair<std::string, bool>> &ares));
+// Apple Pencil Pro squeezes (iOS 17.5+, UIPencilInteraction on the game view): `squeezed` gets the
+// phase (0 began, 1 changed, 2 ended, 3 cancelled) and, while the pencil hovers, its window point
+// (points), on the main thread. A second call (the one-game app after a swap) replaces the callback.
+// Nothing elsewhere.
+void pencil_squeeze_watch(void *native_window, void (*squeezed)(int phase, bool hovering, double wx, double wy));
 void skip_button_show(bool show);
 // The Keys button in the menus (lane C10): a glass "Keys" capsule like Skip, placed by
 // keys_button_place (lane C12: beside the menu panel, not over its art). `tapped` runs on the main thread (the host turns the on-screen keyboard on or

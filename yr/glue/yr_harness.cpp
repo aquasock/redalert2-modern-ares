@@ -62,6 +62,11 @@
 //                   half lasting that many frames (60); logs `harness-timewarp <frames>` (lane P96);
 //   wave <type>     a wave of that type (0 sonic, 3 magnetron) from the player's first vehicle to its first building
 //                   (else the enemy's first techno);
+//   autopilot       the player's house played by the computer (IsHuman off, IQ the rules' MaxIQ);
+//   garrison <INF> <BLDG>  the player's infantry of type INF go straight into the player's first BLDG; logs
+//                   `harness-garrison <BLDG> <occupants>`
+//   buildtime <ID>.. logs `harness-buildtime <ID> <frames>`: Time_To_Build of the player's first techno of each type
+//   canbuild <ID>.. logs `harness-canbuild <ID> <n>`: the player's Can_Build for each type (1 yes, 0 not now)
 //   money           logs `harness-money <credits>` (the player's);
 //   thief <ID>      infantry type ID becomes a vehicle thief (InfantryTypeClass::IsThief and IsVehicleThief: no type in
 //                   Yuri's Revenge's rules sets Thief= or VehicleThief=, so a hijack is only seen this way); logs
@@ -115,7 +120,7 @@
 //   cmd <name>      executes the keyboard command with that unique name (AllCommands; key 0, a press without
 //                   Shift); logs `harness-cmd <name>` (lane N3: HealthNav, VeterancyNav);
 //   occupiable      logs the building types infantry can garrison (`harness-occupiable <ID> max <n>`; lane N4);
-//   click <ID> <TARGET>  the player's first unit of type ID clicked onto the nearest techno of type TARGET (What_Action,
+//   click <ID> <TARGET>  the player's first unit of type ID clicked onto the nearest techno of type TARGET (self: itself) (What_Action,
 //                   Active_Click_With: the mouse click's order); logs `harness-click <ID> action <n> -> <TARGET> ok|refused`;
 //   camo <ID> <frames>  for that many frames, while the first techno of type ID shows the player its disguise
 //                   (IsDisguised, not IsClearlyVisibleTo), counts leaf-green and blue/white pixels in a box above it in
@@ -155,6 +160,16 @@
 //                   (Tactical::Get_Tactical_Position), whether the game ignores the player's input (IgnoreInput
 //                   0x00A8ED9C, a mission's locked intro) and the map zoom (lane N32: the touch pan and the pinch must
 //                   not move the view while it is set; RA2's harness `view`, lane N31);
+//   snap [<label>]  the last picture drawn written now to <RA2_NATIVE_WINDOW_DUMP>.<label>-f<frame>.bmp (Ares staging);
+//   camera <ID> [<dx> <dy>] | camera cell <x> <y>  the view centred on the first techno of type ID (the player's, else
+//                   any house's) moved by dx,dy cells, or on a cell (TacticalClass::Set_Tactical_Position; Ares staging);
+//   reveal          the whole map revealed to the player (MapClass::Reveal_The_Map; Ares staging);
+//   cash <n>        the player gets n credits; logs `harness-cash <credits>` (Ares staging);
+//   grant <SW> [enemy]  the superweapon whose type ID starts with SW granted and charged for the player, or the enemy
+//                   house (whose AI then fires it by itself); logs `harness-grant <ID> h<house> ready <0|1>` (Ares staging);
+//   super <SW> at <ID> [<dx> <dy>]  as `super <SW> home`, placed at the cell of the first techno of type ID (the enemy's,
+//                   else any house's) moved by dx,dy; a ChronoWarp takes the last such ChronoSphere's source cell; logs
+//                   `harness-super <ID> @x,y px<x>,<y> fired|refused` (Ares staging);
 //   chat open|close  the message list's edit line (Session.Messages) opened as Main_Loop's chat key opens it (Add_Edit)
 //                   or closed (Remove_Edit): `harness-chat <open|close> edit <0|1>` (lane P17, C14-kbd: the touch keyboard
 //                   for the chat line, shown in a skirmish);
@@ -298,6 +313,7 @@ extern BeaconManagerClass BeaconManager;   // beacon.cpp
 void Command_Beacon(void);   // uicmnds.cpp (FUN_00731A30): the Beacon command (beacon placement mode on or off)
 void __fastcall FUN_00539EB0(int duration, int deferment, Cell cell, HouseClass * owner);   // ion.cpp: LightningStorm::Start
 
+extern "C" int ra2port_screenshot(const char * path);	// platform/sdl/host.cpp: the step server's screenshot (`snap`)
 int Yr_Render_Draw_Count(int which);	// glue/tactical_native.inc (lane P74): the foreground pass's laser (0) and intent-line (1) draws
 
 namespace {
@@ -1087,9 +1103,84 @@ int Run_Order(int frame, char const * text)
 		fprintf(stderr, "harness-cmd: no command %s\n", word[1]);
 		return(-1);
 	}
+	if (!strcmp(word[0], "autopilot")) {
+		// The player's house played by the computer (IsHuman off, the rules' top IQ): a long skirmish soak with
+		// nobody at the keys (the Ares tests, ares/README.md); logs `harness-autopilot <house>`.
+		if (PlayerPtr != NULL) {
+			PlayerPtr->IsHuman = false;
+			PlayerPtr->IQ = Rule->MaxIQ;
+		}
+		fprintf(stderr, "harness-autopilot %d\n", PlayerPtr ? PlayerPtr->ID : -1);
+		return(1);
+	}
+	if (!strcmp(word[0], "garrison") && words >= 3) {
+		// `garrison <INF> <BLDG>`: every infantry of the player's of type INF goes straight into the player's first
+		// building of type BLDG (InfantryClass's own garrisoning, 0x522910); logs `harness-garrison <BLDG> <n>`.
+		BuildingClass * building = NULL;
+		for (int i = 0; i < Technos.Count() && !building; ++i) {
+			TechnoClass * techno = Technos[i];
+			if (techno && techno->House == PlayerPtr && techno->Fetch_RTTI() == RTTI_BUILDING && !strcasecmp(Type_Name(techno), word[2])) building = (BuildingClass *)techno;
+		}
+		if (building) {
+			for (int i = Technos.Count() - 1; i >= 0; --i) {
+				TechnoClass * techno = Technos[i];
+				if (techno && techno->House == PlayerPtr && techno->Fetch_RTTI() == RTTI_INFANTRY && !techno->IsInLimbo
+					&& !strcasecmp(Type_Name(techno), word[1]) && building->Occupants.Count() < building->Class->MaxNumberOccupants) {
+					((InfantryClass *)techno)->FUN_00522910(building);
+				}
+			}
+		}
+		fprintf(stderr, "harness-garrison %s %d\n", word[2], building ? building->Occupants.Count() : -1);
+		return(1);
+	}
+	if (!strcmp(word[0], "buildtime")) {
+		// `buildtime <ID> ...`: TechnoClass::Time_To_Build for the player's first techno of each type (its factories
+		// counted): logs `harness-buildtime <ID> <frames>` (? none of the type).
+		for (int w = 1; w < words; w++) {
+			TechnoClass * found = NULL;
+			for (int i = 0; i < Technos.Count() && !found; ++i) {
+				TechnoClass * techno = Technos[i];
+				if (techno && techno->House == PlayerPtr && !strcasecmp(Type_Name(techno), word[w])) found = techno;
+			}
+			if (!found) { fprintf(stderr, "harness-buildtime %s ?\n", word[w]); continue; }
+			fprintf(stderr, "harness-buildtime %s %d\n", word[w], found->Time_To_Build());
+		}
+		return(1);
+	}
+	if (!strcmp(word[0], "canbuild")) {
+		// `canbuild <ID> ...`: the player's HouseClass::Can_Build for each type (Ares [GenericPrerequisites]): logs
+		// `harness-canbuild <ID> <n>` (0 not now, 1 yes, -1 a build limit; ? an unknown ID).
+		for (int w = 1; w < words; w++) {
+			ObjectTypeClass const * type = ObjectTypeClass::From_Name(word[w]);
+			if (!type || !PlayerPtr) { fprintf(stderr, "harness-canbuild %s ?\n", word[w]); continue; }
+			fprintf(stderr, "harness-canbuild %s %d\n", word[w], PlayerPtr->Can_Build(type, false, false));
+		}
+		return(1);
+	}
+	if (!strcmp(word[0], "poweroff") && words >= 2) {
+		// `poweroff <BLDG>`: the player's first building of type BLDG is turned off as a toggle-power click does
+		// (BuildingClass::Turn_Off); logs `harness-poweroff <BLDG> <1|0>` (1: now off)
+		TechnoClass * techno = First_Of(word[1], PlayerPtr);
+		BuildingClass * b = techno && techno->Fetch_RTTI() == RTTI_BUILDING ? (BuildingClass *)techno : NULL;
+		if (b) b->Turn_Off();
+		fprintf(stderr, "harness-poweroff %s %d\n", word[1], b && !b->IsOn ? 1 : 0);
+		return(1);
+	}
 	if (!strcmp(word[0], "money")) {
 		fprintf(stderr, "harness-money %d\n", PlayerPtr ? PlayerPtr->Available_Money() : -1);
 		return(1);
+	}
+	if (!strcmp(word[0], "supers")) {
+		// `supers`: the player's superweapons present (granted by a building or once), as
+		// `harness-supers <ID>[,<ID>...]` (Ares SuperWeapons=)
+		fprintf(stderr, "harness-supers ");
+		int count = 0;
+		for (int i = 0; PlayerPtr != NULL && i < PlayerPtr->SuperWeapon.Count(); ++i) {
+			SuperClass * super = PlayerPtr->SuperWeapon[i];
+			if (super && super->Class && super->Is_Present()) fprintf(stderr, "%s%s", count++ ? "," : "", super->Class->Name());
+		}
+		fprintf(stderr, "\n");
+		return(count);
 	}
 	if (!strcmp(word[0], "super") && words >= 3 && !strcmp(word[2], "home")) {
 		// lane P96: `super <name> home [<dx> <dy>]`: as `super <name> enemy`, placed at the player's first techno's cell
@@ -1116,6 +1207,45 @@ int Run_Order(int frame, char const * text)
 		Point2D pixel(-1, -1);
 		TacticalMap->Coord_To_Pixel(Map[cell].Center_Coord(), pixel);
 		fprintf(stderr, "harness-super %s @%d,%d px%d,%d\n", super->Class->Name(), cell.X, cell.Y, pixel.X, pixel.Y);
+		return(1);
+	}
+	if (!strcmp(word[0], "super") && words >= 4 && !strcmp(word[2], "at")) {
+		// `super <name> at <ID> [<dx> <dy>]` (Ares staging): as `super <name> home`, placed at the cell of the first techno
+		// of type ID (the enemy's, else any house's) moved by dx,dy. A ChronoWarp (PostClick) one takes the source cell of
+		// the last ChronoSphere fired this way, as HouseClass::Place_Special_Blast hands it over
+		static SuperClass * last_sphere = NULL;
+		TechnoClass * at = First_Of(word[3], Enemy_House());
+		if (at == NULL) at = First_Of(word[3], NULL);
+		SuperClass * super = NULL;
+		for (int i = 0; PlayerPtr != NULL && i < PlayerPtr->SuperWeapon.Count() && super == NULL; ++i) {
+			SuperClass * candidate = PlayerPtr->SuperWeapon[i];
+			if (candidate && candidate->Class && !strcmp(candidate->Class->Name(), word[1])) super = candidate;
+		}
+		for (int i = 0; PlayerPtr != NULL && i < PlayerPtr->SuperWeapon.Count() && super == NULL; ++i) {
+			SuperClass * candidate = PlayerPtr->SuperWeapon[i];
+			if (candidate && candidate->Class && !strncmp(candidate->Class->Name(), word[1], strlen(word[1]))) super = candidate;
+		}
+		if (at == NULL || super == NULL) {
+			fprintf(stderr, "harness-super: the player has no %s or there is no %s\n", word[1], word[3]);
+			return(-1);
+		}
+		Cell cell = at->Center_Coord().As_Cell();
+		if (words >= 6) cell = Cell(cell.X + atoi(word[4]), cell.Y + atoi(word[5]));
+		// one already granted by a building (a silo) stays the building's: a one-time grant is not launched from a silo
+		if (!super->Is_Present()) super->Grant(true, false, false);
+		super->Forced_Charge(true);
+		if (super->Class->Type == SUPER_CHRONO_WARP && last_sphere != NULL) super->ChronoMapCoords = last_sphere->ChronoMapCoords;
+		bool fired = super->Discharged(true, cell);
+		if (super->Class->Type == SUPER_CHRONO_SPHERE) last_sphere = super;
+		if (super->Class->Type == SUPER_CHRONO_WARP && last_sphere != NULL && fired) {
+			// as Place_Special_Blast ends a PostClick launch: the sphere is spent and its source marker goes
+			last_sphere->SetReadiness(false);
+			last_sphere->StopPreclickAnim(true);
+		}
+		Point2D pixel(-1, -1);
+		TacticalMap->Coord_To_Pixel(Map[cell].Center_Coord(), pixel);
+		fprintf(stderr, "harness-super %s @%d,%d px%d,%d %s\n", super->Class->Name(), cell.X, cell.Y, pixel.X, pixel.Y,
+			fired ? "fired" : "refused");
 		return(1);
 	}
 	if (!strcmp(word[0], "super") && words >= 3) {
@@ -1267,7 +1397,8 @@ int Run_Order(int frame, char const * text)
 		TechnoClass * unit = First_Of(word[1], PlayerPtr);
 		TechnoClass * target = NULL;
 		int best = 0;
-		for (int i = 0; i < Technos.Count() && unit != NULL; ++i) {
+		if (!strcmp(word[2], "self")) target = unit;  // TARGET self: the unit clicked on itself (an MCV deploys)
+		for (int i = 0; i < Technos.Count() && unit != NULL && target == NULL; ++i) {
 			TechnoClass * techno = Technos[i];
 			if (techno == NULL || techno == unit || techno->IsInLimbo || strcmp(Type_Name(techno), word[2])) continue;
 			Coord a = techno->Center_Coord(), b = unit->Center_Coord();
@@ -1624,6 +1755,71 @@ int Run_Order(int frame, char const * text)
 			Queue_Mission(TargetClass(found), MISSION_MOVE, none, dest);
 		}
 		fprintf(stderr, "harness-%s %s &%p\n", word[0], word[1], (void *)found);
+		return(1);
+	}
+	if (!strcmp(word[0], "snap")) {
+		// `snap [<label>]` (Ares staging): the last picture drawn written now to <RA2_NATIVE_WINDOW_DUMP>.<label>-f<frame>.bmp
+		// (the step server's screenshot), so a test has its before/after pictures at known frames
+		char const * dump = getenv("RA2_NATIVE_WINDOW_DUMP");
+		if (dump == NULL || !*dump) return(-1);
+		char name[1024];
+		snprintf(name, sizeof name, "%s.%s-f%d.bmp", dump, words >= 2 ? word[1] : "snap", Unsorted::CurrentFrame);
+		int ok = ra2port_screenshot(name);
+		fprintf(stderr, "harness-snap %s %s\n", name, ok ? "written" : "not written");
+		return(ok ? 1 : -1);
+	}
+	if (!strcmp(word[0], "camera") && words >= 2) {
+		// `camera <ID> [<dx> <dy>]` (Ares staging): the view centred on the first techno of type ID (the player's, else
+		// any house's) moved by dx,dy cells, as the trigger action "jump viewpoint" sets it; `camera cell <x> <y>` on a cell
+		Coord coord;
+		if (!strcmp(word[1], "cell") && words >= 4) {
+			coord = Map[Cell(atoi(word[2]), atoi(word[3]))].Center_Coord();
+		} else {
+			TechnoClass * found = First_Of(word[1], PlayerPtr);
+			if (found == NULL) found = First_Of(word[1], NULL);
+			if (found == NULL) {
+				fprintf(stderr, "harness-camera: no %s\n", word[1]);
+				return(-1);
+			}
+			coord = found->Center_Coord();
+			if (words >= 4) coord = Coord(coord.X + 256 * atoi(word[2]), coord.Y + 256 * atoi(word[3]), coord.Z);
+		}
+		coord.Z = Map.Get_Height_GL(coord);
+		TacticalMap->Set_Tactical_Position(coord);
+		fprintf(stderr, "harness-camera @%d,%d\n", coord.X / 256, coord.Y / 256);
+		return(1);
+	}
+	if (!strcmp(word[0], "reveal")) {
+		// `reveal` (Ares staging): the whole map revealed to the player (MapClass::Reveal_The_Map, the trigger action's)
+		if (PlayerPtr == NULL) return(-1);
+		Map.Reveal_The_Map(PlayerPtr);
+		fprintf(stderr, "harness-reveal\n");
+		return(1);
+	}
+	if (!strcmp(word[0], "cash") && words >= 2) {
+		// `cash <n>` (Ares staging): the player gets n credits (Refund_Money); logs `harness-cash <credits>`
+		if (PlayerPtr == NULL) return(-1);
+		PlayerPtr->Refund_Money(atoi(word[1]));
+		fprintf(stderr, "harness-cash %d\n", PlayerPtr->Available_Money());
+		return(1);
+	}
+	if (!strcmp(word[0], "grant") && words >= 2) {
+		// `grant <SW> [enemy]` (Ares staging): the superweapon whose type ID starts with SW granted and charged for the
+		// player, or with `enemy` for the enemy house (its AI then fires it by its own targeting, ares_swai); logs
+		// `harness-grant <ID> h<house>`
+		HouseClass * house = words >= 3 && !strcmp(word[2], "enemy") ? Enemy_House() : PlayerPtr;
+		SuperClass * super = NULL;
+		for (int i = 0; house != NULL && i < house->SuperWeapon.Count() && super == NULL; ++i) {
+			SuperClass * candidate = house->SuperWeapon[i];
+			if (candidate && candidate->Class && !strncmp(candidate->Class->Name(), word[1], strlen(word[1]))) super = candidate;
+		}
+		if (super == NULL) {
+			fprintf(stderr, "harness-grant: no %s\n", word[1]);
+			return(-1);
+		}
+		super->Grant(true, false, false);
+		super->Forced_Charge(house == PlayerPtr);
+		fprintf(stderr, "harness-grant %s h%d ready %d\n", super->Class->Name(), house->HeapID, super->Is_Ready() ? 1 : 0);
 		return(1);
 	}
 	return(-1);

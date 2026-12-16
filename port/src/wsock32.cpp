@@ -62,7 +62,9 @@ void to_bsd(const void *win, struct sockaddr_in *bsd)
 {
     const WinSockAddrIn *w = (const WinSockAddrIn *)win;
     memset(bsd, 0, sizeof *bsd);
-    bsd->sin_len = sizeof *bsd;
+#if !defined(__linux__)
+    bsd->sin_len = sizeof *bsd;   // (Linux's sockaddr_in has no sin_len, lane L7)
+#endif
     bsd->sin_family = (sa_family_t)w->family;
     bsd->sin_port = w->port;
     bsd->sin_addr.s_addr = w->addr;

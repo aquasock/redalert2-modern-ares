@@ -41,7 +41,7 @@ std::string &write_root() { static std::string d; return d; }
 // string tables and shapes, expand##.mix (Init_Bootstrap_Mixfiles lists them through
 // FindFirstFileA, which lists the layers merged). The mod folder is never written.
 std::string &mod_root() { static std::string d; return d; }
-// Map packs (the Mods screen; set_pack_dirs): read layers after the mod's and ahead of the write overlay and
+// Map packs (Options > Enhancements > Mod settings; set_pack_dirs): read layers after the mod's and ahead of the write overlay and
 // the installation, in the order given. A pack is loose map files (.map, .mpr, .yrm, .mmx, .yro and their
 // previews) the game finds by listing its folder (FindFirstFileA merges the layers' listings).
 std::vector<std::string> &pack_roots() { static std::vector<std::string> d; return d; }
@@ -393,6 +393,11 @@ char *host_path(const char *game_path, char *out, size_t n)
         // Files only: a folder stays the installation's (or the write folder's), and its listing
         // merges the mod's and the packs' (layer_dirs).
         std::string rel = layer_relative(result);
+        // A mod's own game.exe / gamemd.exe (Red Resurrection ships its patched gamemd.exe) is never
+        // the one read: the port reads its data from the installed, supported executable.
+        std::string lower_rel = rel;
+        for (auto &c : lower_rel) c = (char)tolower((unsigned char)c);
+        if (lower_rel == "/game.exe" || lower_rel == "/gamemd.exe") rel.clear();
         if (!rel.empty() && rel != "/") {
             std::vector<const std::string *> layers;
             if (!mod_root().empty()) layers.push_back(&mod_root());
@@ -752,3 +757,5 @@ extern "C" bool ra2port_mod_string(int index, const char **label, const char **t
 
 // Whether the mod's launcher skips the start-up movies and screen (set_mod_skip_startup).
 extern "C" bool ra2port_mod_skip_startup(void) { return ra2port::mod_skip_startup(); }
+// The running mod's folder for the game's glue (yr/glue/yr_game_mode.cpp), or NULL without a mod.
+extern "C" const char *ra2port_mod_dir_c(void) { return ra2port::mod_dir(); }

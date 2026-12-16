@@ -21,6 +21,8 @@
 #include <mach-o/dyld.h>
 #include <dlfcn.h>
 #include <mach-o/loader.h>
+#elif defined(__linux__)
+#include <link.h>
 #endif
 #include <map>
 #include <mutex>
@@ -171,6 +173,32 @@ bool in_image(void const *p)
         }
         lo = l;
         hi = e;
+    }
+    return (uintptr_t)p >= lo && (uintptr_t)p < hi;
+#elif defined(__linux__)
+    // Linux (lane L7): the ELF object this code is in (the executable, or an engine's shared
+    // object of the combined app) from its program headers: the span of its PT_LOAD segments,
+    // each at its load bias (dlpi_addr; a PIE's is where it was mapped).
+    static uintptr_t lo = 0, hi = 0;
+    if (!hi) {
+        struct Span { uintptr_t self, lo, hi; } span = {(uintptr_t)&in_image, 0, 0};
+        dl_iterate_phdr([](struct dl_phdr_info *info, size_t, void *data) -> int {
+            Span *sp = (Span *)data;
+            uintptr_t l = UINTPTR_MAX, e = 0;
+            for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+                const ElfW(Phdr) &ph = info->dlpi_phdr[i];
+                if (ph.p_type != PT_LOAD || !ph.p_memsz) continue;
+                l = std::min(l, (uintptr_t)(info->dlpi_addr + ph.p_vaddr));
+                e = std::max(e, (uintptr_t)(info->dlpi_addr + ph.p_vaddr + ph.p_memsz));
+            }
+            if (sp->self < l || sp->self >= e) return 0;
+            sp->lo = l;
+            sp->hi = e;
+            return 1;
+        }, &span);
+        if (!span.hi) return false;
+        lo = span.lo;
+        hi = span.hi;
     }
     return (uintptr_t)p >= lo && (uintptr_t)p < hi;
 #elif defined(_WIN32)

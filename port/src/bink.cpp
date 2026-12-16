@@ -45,7 +45,8 @@
 // installed BINKW32.DLL (bink_video.cpp; the default since Scout1161, M20, by the
 // user's ruling); without them BinkCopyToBuffer writes a black frame.
 // RA2_NATIVE_MOVIE_SKIP=1 (test runs) keeps M16's pace,
-// one frame per decode pass, and plays no movie sound.
+// one frame per decode pass, plays no movie sound and decodes no cutscene video
+// (the menus' silent animations still decode: BinkOpen).
 // RA2_NATIVE_BINK_DUMP=<prefix> (diagnostics) writes every 30th decoded frame
 // (and the first) as <prefix>-<movie>-<frame>.bmp.
 // RA2_NATIVE_BINK_WAV=<file> (diagnostics) also writes each movie's decoded
@@ -578,12 +579,18 @@ void *BinkOpen(const char *name, DWORD flags)
     }
     static int movies = 0;
     bink->movie_number = ++movies;
-    if (bink->Frames && (!skip_movies() || getenv("RA2_NATIVE_BINK_DUMP"))) bink->video = bink_video_open(bink->Width, bink->Height);
     if (bink->tracks > 0 && bink->Width >= 400) {
         bink->full_movie = true;
         ++full_movies;
         full_movie_polled = now();
     }
+    // The movie skip (test runs) leaves cutscenes undecoded, but not the menus' silent
+    // animations: the main menu's background (632x570, looped by the shell's static
+    // window, OwnerDraw WM_USER+223/227 and its timer 101) and the radar's movies. Without
+    // a decoder BinkCopyToBuffer paints black, so the shell's left area went black a
+    // second after each menu opened in every harness run (2026-12-15).
+    if (bink->Frames && (!skip_movies() || !bink->full_movie || getenv("RA2_NATIVE_BINK_DUMP")))
+        bink->video = bink_video_open(bink->Width, bink->Height);
     trace("BinkOpen: '%c' %dx%d, %u frames at %u/%u fps, %u audio tracks (%u Hz, flags 0x%X)%s", header[3],
           bink->Width, bink->Height, bink->Frames, bink->FrameRate, bink->FrameRateDiv, bink->tracks, rate, aflags,
           bink->stream ? ", sound" : "");

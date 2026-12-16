@@ -3,7 +3,8 @@
 # Writes the licence and source notices every release artifact carries (lane P98; THIRD_PARTY.md "Release
 # artifacts") into one folder:
 #   packaging/notices.sh <folder> [<SDL3 licence file>] [--windows-runtime <llvm-mingw LICENSE.TXT>]
-# The folder gets this repository's LICENSE (GPL-3.0), the vendored trees' licences, SDL3's licence (when given),
+# The folder gets this repository's LICENSE (GPL-3.0), the vendored trees' licences, the launcher fonts' OFL texts
+# (vendor/launcher-assets), SDL3's licence (when given),
 # THIRD_PARTY.md, SOURCE.txt (the exact commits: this repository's and the vendored trees' from their PIN files) and
 # README.txt (the disclaimer and the player guide: packaging/release/README.txt and docs/PLAYING.md). With
 # --windows-runtime, also llvm-mingw's licence (its runtime is linked statically into the Windows build).
@@ -28,6 +29,9 @@ mkdir -p "$out"
 /bin/cp -f "$root/vendor/ra2-decomp/LICENSE" "$out/ra2-decomp-LICENSE"
 /bin/cp -f "$root/vendor/tibsun/LICENSE.md" "$out/tibsun-LICENSE.md"
 /bin/cp -f "$root/THIRD_PARTY.md" "$out/THIRD_PARTY.md"
+# The fonts built into the combined app's launcher (lane P106): their SIL Open Font License texts.
+/bin/cp -f "$root/vendor/launcher-assets/Oxanium-OFL.txt" "$out/Oxanium-OFL.txt"
+/bin/cp -f "$root/vendor/launcher-assets/IBMPlex-OFL.txt" "$out/IBMPlex-OFL.txt"
 /bin/cp -f "$root/vendor/libarchive/COPYING" "$out/libarchive-COPYING.txt"   # mod import's .rar reader (Mac, iOS)
 if [ -n "$sdl" ]; then
     [ -f "$sdl" ] || { echo "notices: no SDL3 licence at $sdl" >&2; exit 1; }

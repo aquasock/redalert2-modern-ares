@@ -124,6 +124,7 @@ bool post_system_keys(void *, const char *) { return false; }
 
 bool imports_game_files() { return false; }
 bool pick_import_folder(void *, void (*)(void *, const char *), void *) { return false; }
+bool pick_mod_source(void *, void (*)(void *, const char *), void *) { return false; }
 bool usable_rect(void *, Rect *) { return false; }
 void watch_audio_interruptions(void (*)(bool)) {}
 bool toolbar_create(void *, ToolbarItem const *, int, void (*)(int)) { return false; }
@@ -132,9 +133,7 @@ void toolbar_place(Rect) {}
 bool toolbar_hit(double, double) { return false; }
 void toolbar_show(bool) {}
 void skip_button_create(void *, void (*)()) {}
-void mods_button_create(void *, void (*)(), bool) {}
-void mods_button_show(bool) {}
-bool mods_screen_present(void *, ModsModel (*)(), void (*)(const std::string &, const std::vector<std::string> &, const std::vector<std::pair<std::string, bool>> &)) { return false; }
+void pencil_squeeze_watch(void *, void (*)(int, bool, double, double)) {}
 void skip_button_show(bool) {}
 void keys_button_create(void *, void (*)()) {}
 void keys_button_show(bool) {}

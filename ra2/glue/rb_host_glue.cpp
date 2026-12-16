@@ -32,6 +32,37 @@ void ra2_native_original_records()
     }
     fprintf(stderr, "ra2-native: %lu static initialisers run after the original data\n", count);
 }
+#elif defined(__linux__)
+// The x86_64 Linux build (lane L5): defer_initializers.py renamed the units' .init_array sections
+// rb_init_func (plain data, so the loader leaves them alone); lld lays them out in link order and
+// marks the list's ends with __start_rb_init_func and __stop_rb_init_func. Weak, so a link without
+// the units (no section, no bounds) still resolves; hidden, so each image walks its own list.
+#include <dlfcn.h>
+
+typedef void (*RbInitialiser)(void);
+extern "C" {
+extern RbInitialiser __start_rb_init_func[] __attribute__((weak, visibility("hidden")));
+extern RbInitialiser __stop_rb_init_func[] __attribute__((weak, visibility("hidden")));
+}
+
+void ra2_native_original_records()
+{
+    RbInitialiser *volatile first = __start_rb_init_func;   // through volatile, as the Windows bounds
+    RbInitialiser *volatile last = __stop_rb_init_func;
+    unsigned long count = 0;
+    bool trace = getenv("RA2_NATIVE_INIT_TRACE") != nullptr;
+    for (RbInitialiser *p = first; p && p < last; ++p) {
+        if (!*p) continue;
+        if (trace) {
+            Dl_info at = {};
+            dladdr((const void *)*p, &at);
+            fprintf(stderr, "ra2-native: initialiser %lu %s\n", count, at.dli_sname ? at.dli_sname : "?");
+        }
+        (*p)();
+        ++count;
+    }
+    fprintf(stderr, "ra2-native: %lu static initialisers run after the original data\n", count);
+}
 #else
 #include <dlfcn.h>
 #include <mach-o/getsect.h>

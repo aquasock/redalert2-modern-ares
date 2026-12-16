@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A mod's game modes and lobby options (port/src/mod_game_mode.cpp), for the Mods screen and the host: what a
+// A mod's game modes and lobby options (port/src/mod_game_mode.cpp), for the Mod settings page and the host: what a
 // mod offers (read from its folder, without the game running) and the player's choice the game merges.
 #pragma once
 #include <string>

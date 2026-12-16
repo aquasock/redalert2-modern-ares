@@ -11,6 +11,8 @@
 //     else 0, for the touch host's hold on a team button (platform/sdl/touch.cpp): the bar's buttons
 //     (tab.cpp FUN_006CFD40, gamemd.exe's button of a command; Team01..Team03 commands
 //     DAT_00B0CC20..DAT_00B0CD28) while the bar is open (TabClass::ThumbActive), as the RA2 hook.
+//   ra2_native_command: the touch toolbar's Clear, Stop, Scatter, All and Base (platform/sdl/host.cpp):
+//     a command of AllCommands by unique name, or Unselect_All.
 //   ra2_native_save_settings: RA2MD.INI saved as the main menu's Exit Game does
 //     (GameOptionsClass::Save_Settings).
 //   yr_native_main_loop / yr_native_play_over (fixups.json, conquer.cpp's game loop): the host's
@@ -29,6 +31,10 @@
 #include "mouse.h"
 #include "shapebtn.h"
 #include "session.h"
+#include "command.h"
+#include "_command.h"
+#include "conquer.h"
+#include "loaddlg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -169,6 +175,33 @@ static void yr_native_harness_save(int frame)
     ra2port_progress("harness-save", detail);
 }
 
+// RA2_NATIVE_LOAD_AT=<frame>,<file> (issue 15 part 1.3, test scaffolding): loads <file> mid-game as the in-game
+// options menu's Load does (Game_Options_Dialog: LoadOptionsClass's Load_File, then a full redraw), inside the in-game
+// menu's dialog loop (Ingame_Menu_Dialog's Yr_Dialog_Screen around it: the in-play dialogs' screen size with Zoom gestures or
+// a box), as Red Alert 2's harness (glue/mainloop_native.inc).
+void Yr_Dialog_Screen(bool on);   // glue/yr_map_zoom.cpp
+static void yr_native_harness_load(int frame)
+{
+    static int at = -2;
+    static char file[64] = "SAVE0001.SAV";
+    if (at == -2) {
+        at = -1;
+        if (char const *env = getenv("RA2_NATIVE_LOAD_AT")) {
+            at = atoi(env);
+            if (char const *comma = strchr(env, ',')) snprintf(file, sizeof file, "%s", comma + 1);
+        }
+    }
+    if (at < 0 || frame != at) return;
+    Yr_Dialog_Screen(true);
+    bool loaded = LoadOptionsClass().Load_File(file);
+    Map.Flag_To_Redraw(GS_REDRAW_ALL);
+    Yr_Dialog_Screen(false);
+    char detail[128];
+    snprintf(detail, sizeof detail, "frame %d: %s %s", frame, loaded ? "loaded" : "load failed", file);
+    fprintf(stderr, "harness-load: %s\n", detail);
+    ra2port_progress("harness-load", detail);
+}
+
 void yr_native_harness_frame(int frame);
 extern "C" void yr_step_server_frame(int frame);   // glue/yr_stepserver.cpp (lane P50)
 
@@ -188,6 +221,7 @@ bool yr_native_main_loop(void)
     else Yr_Map_Zoom_Frame();
     ra2port_frame(++frames);
     yr_native_harness_save(frames);
+    yr_native_harness_load(frames);
     yr_native_harness_frame(frames);   // yr_harness.cpp: RA2_NATIVE_ORDERS, RA2_NATIVE_FORCE_END (lane Y12)
     yr_step_server_frame(frames);      // yr_stepserver.cpp: the step server (RA2_NATIVE_STEP, _REPLAY; lane P50)
     // --run-to=frames --frames=N (lane Y10, as the RA2 game's Main_Loop seam): N frames of a game
@@ -227,4 +261,25 @@ extern "C" int ra2_native_hide_game_cursor(void)
     if (!MouseCursor) return 0;
     if (!MouseCursor->Is_Hidden()) MouseCursor->Hide_Mouse();
     return 1;
+}
+
+// ra2_native_command: the touch toolbar's commands, as the RA2 hook (ra2/glue/mainloop_native.inc):
+// a keyboard command by its unique name (AllCommands, Execute with key 0) or "Unselect"
+// (Unselect_All). On the game's thread; nothing while input is locked (IgnoreInput).
+extern "C" int ra2_native_command(const char * name)
+{
+	if (!name) return 0;
+	if (IgnoreInput) return 1;
+	if (!strcmp(name, "Unselect")) {
+		Unselect_All();
+		return 1;
+	}
+	for (int i = 0; i < AllCommands.Count(); ++i) {
+		CommandClass const * command = AllCommands[i];
+		if (command && !strcmp(command->Get_Unique_Name(), name)) {
+			command->Execute(0);
+			return 1;
+		}
+	}
+	return 0;
 }

@@ -398,7 +398,7 @@ extern "C" const char *ra2port_scenario_overlay(const char *name, const char *da
     bool client = mf.client;
     const std::string &options_rel = mf.options_rel, &code_dir = mf.code_dir;
 
-    // The mode: the environment's, the player's (the Mods screen), mod.ini's, else the maps list's first.
+    // The mode: the environment's, the player's (Options > Enhancements > Mod settings), mod.ini's, else the maps list's first.
     std::string mode;
     const char *env = getenv("RA2_NATIVE_GAME_MODE");
     if (env && *env) mode = env;
@@ -514,6 +514,57 @@ extern "C" const char *ra2port_scenario_overlay(const char *name, const char *da
     return out_name.c_str();
 }
 
+// The running mod's client maps (lane C16): the maps list's [MultiMaps] (MPMapsPath= of ClientDefinitions.ini, or
+// mod.ini [Game Modes] MapsIni=) whose <path>.map the mod has, coop missions (IsCoopMission=) left out, for the
+// game's skirmish and multiplayer map list (yr/glue/yr_game_mode.cpp, Read_Scenario_Descriptions). The client's
+// mods (Red Resurrection, Mental Omega) keep their maps there rather than in the game's MISSIONSMD.PKT. index from
+// 0: false past the last. file: the map's game path ("Maps\Standard\x.map"); description: its Description= ("" when
+// unset); min/max players: MinPlayers=/MaxPlayers= when set (else left).
+extern "C" bool ra2port_mod_map(int index, char *file, int file_size, char *description, int desc_size, int *min_players,
+                                int *max_players)
+{
+    struct Entry { std::string file, description; int min, max; };
+    static std::vector<Entry> list;
+    static std::string loaded_for;
+    static bool loaded = false;
+    const char *root = ra2port::mod_dir();
+    if (!root || index < 0) return false;
+    if (!loaded || loaded_for != root) {
+        loaded = true;
+        loaded_for = root;
+        list.clear();
+        ModFiles mf;
+        mf.load(root);
+        int skipped = 0, coop = 0;
+        if (const Ini::Section *mm = mf.client ? mf.maps.find("MultiMaps") : nullptr) {
+            for (const auto &kv : mm->keys) {
+                std::string section = trim(kv.second);
+                if (section.empty()) continue;
+                if (truthy(mf.maps.get(section, "IsCoopMission"))) { ++coop; continue; }
+                std::string rel = section + ".map";
+                if (mod_file(rel).empty()) { ++skipped; continue; }
+                bool dup = false;
+                for (const Entry &e : list) dup = dup || !strcasecmp(e.file.c_str(), rel.c_str());
+                if (dup) continue;
+                std::string mn = mf.maps.get(section, "MinPlayers"), mx = mf.maps.get(section, "MaxPlayers");
+                for (char &c : rel) if (c == '/') c = '\\';
+                list.push_back({rel, mf.maps.get(section, "Description"), mn.empty() ? 0 : atoi(mn.c_str()),
+                                mx.empty() ? 0 : atoi(mx.c_str())});
+            }
+        }
+        if (!list.empty() || skipped)
+            fprintf(stderr, "%s: %zu maps from the client's maps list %s (%d listed without their .map, %d coop missions left out)\n",
+                    log_tag, list.size(), mf.maps_rel.c_str(), skipped, coop);
+    }
+    if (index >= (int)list.size()) return false;
+    const Entry &e = list[(size_t)index];
+    snprintf(file, (size_t)file_size, "%s", e.file.c_str());
+    snprintf(description, (size_t)desc_size, "%s", e.description.c_str());
+    if (e.min > 0 && min_players) *min_players = e.min;
+    if (e.max > 0 && max_players) *max_players = e.max;
+    return true;
+}
+
 namespace ra2port {
 
 void set_game_mode_choice(const std::string &mode, const std::string &options)
@@ -521,11 +572,11 @@ void set_game_mode_choice(const std::string &mode, const std::string &options)
     chosen_mode = trim(mode);
     chosen_options = options;
     if (!chosen_mode.empty() || !chosen_options.empty())
-        fprintf(stderr, "%s: chosen mode \"%s\", options \"%s\" (the Mods screen)\n", log_tag,
+        fprintf(stderr, "%s: chosen mode \"%s\", options \"%s\" (Options > Enhancements > Mod settings)\n", log_tag,
                 chosen_mode.empty() ? "(default)" : chosen_mode.c_str(), chosen_options.c_str());
 }
 
-// What the Mods screen offers for a mod: the maps list's [GameModes] (mod.ini [Game Modes] Default= alone when
+// What the Mod settings page offers for a mod: the maps list's [GameModes] (mod.ini [Game Modes] Default= alone when
 // the mod has no client), and the skirmish lobby's options that change the map, as the client labels them.
 GameModesInfo game_modes(const std::string &mod_folder)
 {
@@ -547,6 +598,24 @@ GameModesInfo game_modes(const std::string &mod_folder)
             if (const Ini::Section *f = forced.empty() ? nullptr : maps.find(forced))
                 for (const auto &fk : f->keys) m.forced.push_back({fk.first, fk.second});
             info.modes.push_back(m);
+        }
+    }
+    if (info.modes.empty() && maps.find("MultiMaps")) {
+        // Newer clients' maps lists (Red Resurrection's) have no [GameModes]: the modes are those the maps name in
+        // GameModes=, in the order first named, each with its own section ([Standard] MapCodeININame=).
+        for (const auto &kv : maps.find("MultiMaps")->keys) {
+            for (const std::string &name : split(maps.get(trim(kv.second), "GameModes"), ',')) {
+                bool dup = false;
+                for (const GameModeInfo &m : info.modes) dup = dup || !strcasecmp(m.name.c_str(), name.c_str());
+                if (dup || !maps.find(name)) continue;
+                GameModeInfo m;
+                m.name = maps.find(name)->name;
+                m.label = maps.get(name, "UIName", m.name);
+                std::string forced = maps.get(name, "ForcedOptions");
+                if (const Ini::Section *f = forced.empty() ? nullptr : maps.find(forced))
+                    for (const auto &fk : f->keys) m.forced.push_back({fk.first, fk.second});
+                info.modes.push_back(m);
+            }
         }
     }
     std::string def = files.mod.get(files.G, "Default");

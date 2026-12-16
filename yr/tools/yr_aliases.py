@@ -61,12 +61,19 @@ def msvc_name(sym):
 
 
 def demangle(names):
+    if ELF:
+        # The Linux build (lane L2): the host's c++filt reads the ELF spelling (no leading underscore). A plain name
+        # comes back in the Mach-O spelling, as the Mac's c++filt leaves it, for the underscore drop in main().
+        elf = [n[1:] for n in names]
+        out = subprocess.run([host_tools.tool('c++filt')], input='\n'.join(elf), capture_output=True, text=True).stdout.split('\n')
+        return {n: (d if e.startswith('_Z') else n) for n, e, d in zip(names, elf, out)}
     out = subprocess.run([host_tools.tool('c++filt')], input='\n'.join(names), capture_output=True, text=True).stdout.split('\n')
     return dict(zip(names, out))
 
 
 NM = 'nm'
 PREFIX = ''   # '_' on Windows (lane Y13): COFF names are read in the Mach-O spelling, as link_closure.py does
+ELF = False   # the Linux build (lane L2): ELF names, read in the Mach-O spelling as COFF's (PREFIX '_')
 
 
 def nm(paths):
@@ -101,13 +108,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--inputs', type=Path, required=True)
     ap.add_argument('--out', type=Path, required=True)
-    ap.add_argument('--target', choices=('apple', 'windows'), default='apple')
+    ap.add_argument('--target', choices=('apple', 'windows', 'linux'), default='apple')
     ap.add_argument('--nm', default='nm', help="nm for the objects (Windows: the toolchain's llvm-nm)")
     a = ap.parse_args()
-    global NM, PREFIX
+    global NM, PREFIX, ELF
     NM = a.nm
     if a.target == 'windows':
         PREFIX = '_'
+    elif a.target == 'linux':
+        PREFIX, ELF = '_', True
     paths = [l.strip() for l in a.inputs.read_text().splitlines() if l.strip()]
     defined, undefined = nm(paths)
     dem_undefined = demangle(sorted(undefined))

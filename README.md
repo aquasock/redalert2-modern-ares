@@ -7,8 +7,9 @@ function by function, here compiled by modern clang for arm64 on an SDL3 platfor
 Rosetta or original code runs.
 
 **You need your own copy of the game.** Nothing of the game is in this repository or in the apps it builds: no
-executables, mix files, movies, maps, tables or saves. The apps ask for your installed Red Alert 2 folder the
-first time they start (the Mac: a folder; iPhone/iPad: the Files picker, copied once into the app) and read the
+executables, mix files, movies, maps, tables or saves. The apps open with a launcher (Red Alert 2 or Yuri's Revenge, the game folder,
+an option to skip it next time) that asks for your installed Red Alert 2 folder the first time (the Mac and Windows:
+a folder; iPhone/iPad: the Files picker, copied once into the app) and read the
 game's files and the data the original executables store from your own `game.exe` (and `gamemd.exe` for Yuri's Revenge)
 at run time. Supported
 `game.exe` builds are listed in `port/include/ra2port/game_builds.hpp` (the base 1.006 executable of 4,485,392
@@ -23,7 +24,8 @@ bytes, and copies whose data is unchanged, such as the signed 4,489,184-byte no-
 | `vendor/ra2-rebuild/` | the rebuild's `src/` and `include/` at a pinned commit of redalert2-decomp, unchanged, with its `LICENSE.md`, `adopted.csv` (per-file origin), `symbols.tsv` (names and addresses) and `PIN` (commit and SHA-256 of every file) |
 | `ra2/` | the Red Alert 2 build on that tree: the generator (`tools/ra2_units.py`), the clang fixups (`fixups.json`, each with its VC6 meaning), native glue for what the rebuild carries neither exact nor as a draft (`glue/`), data binding, the checks (`tests/`) and `ra2.cmake` |
 | `port/` | the platform seams: Win32, DirectDraw, DirectSound, Winsock, OLE and the VC6 C runtime the game imports, on POSIX and SDL3 |
-| `platform/` | the SDL host (window, input, touch, the first-run setup, the Enhancements page); `platform/win` is the Windows host (built by `./build.sh windows`, `yr-windows` and `windows-one`; played on Windows 10/11) |
+| `platform/` | the SDL host (window, input, touch, the first-run setup, the combined app's launcher `platform/sdl/launcher.cpp`, the Enhancements page); `platform/win` is the Windows host (built by `./build.sh windows`, `yr-windows` and `windows-one`; played on Windows 10/11) |
+| `vendor/launcher-assets/` | the combined app's launcher fonts (Oxanium, IBM Plex; SIL OFL 1.1, their licences beside them) and `stb_truetype.h`, unchanged, with a `PIN` (upstream URLs at pinned commits, the SHA-256 of every file; `tools/fetch_launcher_assets.sh`) |
 | `vendor/ra2-decomp/`, `vendor/tibsun/` | the Yuri's Revenge tree (gibbo101/ra2-decomp) and the TibSun headers it falls back on, at pinned commits, unchanged, each with its `PIN` (`tools/update_yr_vendor.sh`) |
 | `yr/` | the Yuri's Revenge port on that tree (`yr.cmake`: generated units, `fixups.json`, `glue/`, data binding, `tests/`), which uses none of Red Alert 2's game code, and the combined app (`combined.cmake`, `combined/`: both games behind one thin host, a toggle in each main menu); also the SDK headers and tools the Red Alert 2 build shares. Notes: `docs/yr-port-notes.md` |
 | `cmake/` | the Windows cross-build (llvm-mingw toolchain file, `windows.cmake`) |
@@ -51,8 +53,15 @@ On a Mac with Apple silicon:
 | `./build.sh mac-one` | `build/mac/RA2YR.app`: Red Alert 2 and Yuri's Revenge in one Mac app |
 | `./build.sh windows` / `yr-windows` | `build/windows/RA2Native.exe` / `YRNative.exe` (each self-contained) |
 | `./build.sh windows-one` | `build/windows-one/RA2/`: both games for Windows, `RA2.exe` (the folder is the app) |
+| `./build.sh linux` / `linux-one` | on an x86_64 Linux host: `build/linux/ra2-native` / `build/linux-one/ra2yr-native` with `ra2-engine.so` and `yr-engine.so` (needs libc++ and lld; packages and notes: `docs/linux-port-notes.md`; playing: `docs/PLAYING.md` section 7) |
 | `./build.sh all` | mac, mac-one, ios simulator, windows, yr-windows and windows-one in turn |
 | `packaging/make_release.sh` | `dist/`: the binary release (Mac zip, Windows zip, unsigned iOS .ipa, notes, SHA-256 sums; players: `docs/PLAYING.md`) |
+
+**Linux (x86_64) is built and tested by contributors. The maintainer has not tested it.** It is built from source
+with clang, libc++ and lld, and there is no Linux download yet. Its automated checks reach the menus, play skirmishes
+and a two-player LAN game, and save and load games. Red Alert 2 saves have gone both ways between Linux and the Mac
+and Windows builds, and Yuri's Revenge saves between Linux and the Mac. Some Yuri's Revenge checks still fail on
+Linux; `docs/linux-port-notes.md` lists them.
 
 Prerequisites (the script downloads and installs nothing):
 
@@ -66,6 +75,9 @@ Prerequisites (the script downloads and installs nothing):
   as `libSDL3.0.dylib` in the app's Frameworks, with the deployment target `RA2_MAC_MIN` (default 13.0), so the Mac
   app runs on macOS 13 and later (lane P98). `RA2_MAC_SDL=system` uses Homebrew's SDL3 instead (`brew install sdl3`;
   the app then needs the build Mac's macOS).
+- Nothing to fetch for the combined apps' launcher: its fonts (Oxanium, IBM Plex Sans and Mono; SIL OFL 1.1) and
+  `stb_truetype.h` are vendored in `vendor/launcher-assets` (upstreams and digests in its `PIN`;
+  `tools/fetch_launcher_assets.sh` re-pins them or, with `--verify`, checks them against upstream).
 - Windows: llvm-mingw (above) is also the cross compiler (`cmake/llvm-mingw-x86_64.cmake`); the executables link libc++
   statically and need only Windows 10 or later. The Windows build's checks (`ctest --test-dir build/windows`, label
   `ra2-wine`, and the YR and one-game rows) run the .exe under Wine when `RA2_NATIVE_WINE` names one, else skip.
@@ -128,45 +140,6 @@ RA2_DATA_DIR=<your game folder> ra2/tools/ra2_ios.sh run-imported <simulator udi
 
 The game never writes to your installation: a test run writes to `--write-dir`; the app keeps its own files in
 `~/Library/Application Support/RA2Native` (Mac) or its container (iOS).
-
-## Mods
-
-A mod is a folder of game files (rules and art INI, MIX files, maps) read ahead of your installation; the
-installation is never changed. Each game has its own choice (a Yuri's Revenge mod is never read by Red Alert 2).
-
-- **The Mods screen**: the puzzle-piece button on the main menu (the Mac: the window's top left; iPhone/iPad: under
-  Keys). It lists the mods (one, or none, is chosen), the chosen mod's game mode and options, and the map packs (each
-  on or off). Add copies a mod or map pack in (a folder, `.zip` or `.rar`; the Files picker on iOS, an open panel on
-  the Mac); Apply starts the game again with the choice.
-- **Where they live**: `Mods/` and `MapPacks/` in `~/Library/Application Support/RA2Native` (Mac), in the app's
-  Documents (iOS, also shown in the Files app), or in the game folder. A `.zip` or `.rar` put there is unpacked into
-  a folder of its name at the next start (libarchive, `vendor/libarchive`). A map pack is loose map files; archives
-  and subfolders inside it are flattened.
-- **mod.ini** (optional, in the mod's folder): `[Mod]` `Name=`, `Description=`, `SkipStartup=yes` (no start-up
-  movies, as a mod launcher does), `Splash=<png>`, `Requires=Ares`; `[Renames]` file names the mod uses instead of the
-  game's (`RULESMD.INI=RULESMO.INI`, `EXPANDMD##.MIX=EXPANDMO##.MIX`); `[Sources]` the archive a file is taken from;
-  `[Strings]` string table labels set over the game's. Comments in `platform/sdl/mod_import.cpp` list them all.
-- **Game modes**: a mod that ships a CnCNet client's game modes (`Resources/ClientDefinitions.ini`, `INI/Map Code/`,
-  `INI/Game Options/`) or lists its own in mod.ini `[Game Modes]` gets a Game mode picker and its skirmish options on
-  the Mods screen. The mode's map code is merged into each skirmish or network map as the mod's launcher would
-  (`port/src/mod_game_mode.cpp`). A network game needs every player on the same mode and options.
-- **Mods that need Ares**: the Mods screen marks a mod made for Ares (`Requires=Ares`, or `Ares.dll`/`Syringe.exe` in
-  its folder) as "Needs Ares". Such a mod can't be chosen in the standard builds; see the next section.
-
-Tests: `--mod=<folder>` (or a name under `Mods/`), `RA2_NATIVE_MAP_PACKS=<folder>[:<folder>...]`,
-`RA2_NATIVE_GAME_MODE=`, `RA2_NATIVE_GAME_OPTIONS=`; `RA2_NATIVE_TEST_OPEN_MODS=1` opens the Mods screen at the first
-main menu.
-
-### Engine extensions (Ares)
-
-Some Yuri's Revenge mods need an engine extension, most often [Ares](https://github.com/lastowl/ra2yr-ares) (its port
-to this engine). An extension lives in its own repository and is built in by whoever builds the app:
-`./build.sh mac-one -DRA2_YR_EXTENSION=<its folder>`, or `-DRA2_WITH_ARES=ON` with it cloned at `../ra2yr-ares`.
-Such a build shows a per-mod Ares switch on the Mods screen. How an extension plugs in: [docs/extensions.md](docs/extensions.md).
-
-Ares is under a 4-clause BSD licence. Its advertising clause is generally held incompatible with this project's
-GPL-3.0, so a build with Ares in it can't be distributed: it isn't part of this repository or its releases, and you
-build it for your own use. Without an extension the game builds exactly as before.
 
 ## Checks
 

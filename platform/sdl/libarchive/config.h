@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* libarchive 3.8.11's config.h for the Mac and iOS (vendor/libarchive): made by its own CMake configure on macOS
  * (arm64) with zlib on, and bzip2 (edited out after: no extra system library), OpenSSL, LZMA, zstd, LZ4, LZO, libxml2, expat, iconv, ACL and xattr off.
- * Reading only (mod import: platform/sdl/mod_import.cpp). Derived from libarchive's build/cmake/config.h.in. */
+ * Reading only (mod import: platform/sdl/mod_import.cpp): CMakeLists.txt builds the read core and the RAR, RAR5 and
+ * zip readers, no writer, disk reader/writer or filter; fork, vfork and posix_spawnp are turned off below (no
+ * external-program filter). Derived from libarchive's build/cmake/config.h.in. */
 /* config.h.  Generated from build/cmake/config.h.in by cmake configure */
 
 /*
@@ -628,7 +630,7 @@ typedef uint64_t uintmax_t;
 #define HAVE_FNMATCH_H 1
 
 /* Define to 1 if you have the 'fork' function. */
-#define HAVE_FORK 1
+/* #undef HAVE_FORK: no external-program filter here (filter_fork_posix.c is not built) */
 
 /* Define to 1 if fseeko (and presumably ftello) exists and is declared. */
 #define HAVE_FSEEKO 1
@@ -1004,7 +1006,7 @@ typedef uint64_t uintmax_t;
 #define HAVE_POLL_H 1
 
 /* Define to 1 if you have the 'posix_spawnp' function. */
-#define HAVE_POSIX_SPAWNP 1
+/* #undef HAVE_POSIX_SPAWNP: as HAVE_FORK */
 
 /* Define to 1 if you have the <process.h> header file. */
 /* #undef HAVE_PROCESS_H */
@@ -1046,7 +1048,7 @@ typedef uint64_t uintmax_t;
 #define HAVE_SIGNAL_H 1
 
 /* Define to 1 if you have the <spawn.h> header file. */
-#define HAVE_SPAWN_H 1
+/* #undef HAVE_SPAWN_H: as HAVE_FORK */
 
 /* Define to 1 if you have the 'statfs' function. */
 #define HAVE_STATFS 1
@@ -1277,7 +1279,7 @@ typedef uint64_t uintmax_t;
 #define HAVE_UTIME_H 1
 
 /* Define to 1 if you have the 'vfork' function. */
-#define HAVE_VFORK 1
+/* #undef HAVE_VFORK: as HAVE_FORK */
 
 /* Define to 1 if you have the 'vprintf' function. */
 #define HAVE_VPRINTF 1

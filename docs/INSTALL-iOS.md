@@ -61,11 +61,16 @@ reach. Pick whichever is easiest:
 
 ## 5. First launch: import the game
 
-Open RA2 and tap **Choose Folder…**. Go to the game folder and tap **Open**. RA2 copies what it needs, about 1 GB for
-Red Alert 2 and about 1 GB more for Yuri's Revenge, and checks the files. If something is missing, it says which
-files. You can add Yuri's Revenge later the same way.
+Open RA2. It starts with a launcher: **Red Alert 2** and **Yuri's Revenge**, greyed out until their files are
+imported, and **Import Game Files...**. Tap **Import Game Files...**, go to the game folder and tap **Open**. RA2
+copies what it needs, about 1 GB for Red Alert 2 and about 1 GB more for Yuri's Revenge, and checks the files. The
+copy shows no progress: wait until the launcher shows the games as **Ready**. If something is missing, it says which
+files. You can add Yuri's Revenge later the same way. Then tap a game to play.
 
 Once the import has finished, you can delete the copy you made in step 4 to free the space; RA2 keeps its own.
+
+Tick **Start directly next time** to skip the launcher and open the game you played last. **Exit Game** in the
+game's main menu always brings the launcher back.
 
 ## 6. Every 7 days: renew the signature
 

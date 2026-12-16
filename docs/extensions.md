@@ -31,6 +31,6 @@ folder. It sets:
 | `RA2_EXT_APPENDS` | Those glue files, so the build reruns when they change |
 | `RA2_EXT_SOURCES` | `.cpp` files compiled with the Yuri's Revenge units' dialect and headers |
 | `RA2_EXT_INCLUDE_DIRS` | Extra include folders for those units |
-| `RA2_EXT_DEFINITIONS` | Definitions for the units and the host (Ares sets `RA2_HAVE_ARES=1`, which makes the Mods screen offer its switch) |
+| `RA2_EXT_DEFINITIONS` | Definitions for the units and the host (Ares sets `RA2_HAVE_ARES=1`, which makes the Mod settings page (Options > Enhancements > Mod) offer its Ares row) |
 
 Without an extension, the game builds exactly as before.

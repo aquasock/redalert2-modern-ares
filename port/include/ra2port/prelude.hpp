@@ -17,7 +17,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if !defined(__aarch64__) && !defined(RA2PORT_ALLOW_HOST)
+// The x86_64 Linux build (lane L2) is LP64 as arm64 is, and builds the tree as the Mac does.
+#if !defined(__aarch64__) && !(defined(__linux__) && defined(__x86_64__)) && !defined(RA2PORT_ALLOW_HOST)
 #error "the native tree targets arm64; define RA2PORT_ALLOW_HOST for host experiments"
 #endif
 

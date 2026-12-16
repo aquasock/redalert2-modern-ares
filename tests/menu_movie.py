@@ -195,6 +195,11 @@ def main():
         work = os.path.abspath(a.work)
         shutil.rmtree(work, ignore_errors=True)
         game = os.path.join(work, 'home', 'Library', 'Application Support', 'RA2Native', 'Game')
+        if sys.platform.startswith('linux'):
+            # Lane L11: the Linux host writes to the XDG data folder (platform/linux/host_linux.cpp
+            # game_write_dir), $HOME/.local/share here once XDG_DATA_HOME is unset below. In the Mac's
+            # folder the INI went unread and the run kept the test data's 1024x768.
+            game = os.path.join(work, 'home', '.local', 'share', 'RA2Native', 'Game')
         os.makedirs(game)
         with open(os.path.join(game, 'RA2.INI'), 'w') as f:
             f.write('[Intro]\nPlay=no\n\n[Video]\nScreenWidth=%d\nScreenHeight=%d\nAllowHiResModes=yes\nStretchMovies=no\n'
@@ -205,6 +210,11 @@ def main():
         env = dict(os.environ)
         for k in ('RA2_NATIVE_ENHANCEMENTS', 'RA2_NATIVE_SETUP', 'RA2_DATA_DIR', 'RA2_NATIVE_MOVIE_SKIP'):
             env.pop(k, None)
+        if sys.platform.startswith('linux'):
+            # (A desktop session's own XDG folders would win over the HOME set below: the fresh
+            # settings folder, too, is the run's.)
+            for k in ('XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME'):
+                env.pop(k, None)
         env.update({'HOME': os.path.join(work, 'home'), 'RA2_GAME_EXE': a.game_exe, 'RA2_NATIVE_LOG_STDERR': '1',
                     'RA2_NATIVE_IGNORE_FOCUS': '1', 'RA2_NATIVE_ENHANCEMENTS': 'uisize=1.25,mapzoom=1.25',
                     'RA2_NATIVE_WINDOW_DUMP': os.path.join(work, 'w'), 'RA2_NATIVE_WINDOW_DUMP_MS': '500'})
