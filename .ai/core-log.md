@@ -59,3 +59,33 @@ No work is pending on this defect; the owner continues testing Mental Omega on t
 - User Test: PASS
 
 ---
+
+## 3 COMMIT Unreleased 2026-12-16T12:36:47-07:00
+
+#### Coming From:
+
+Unreleased 9581a6c
+
+#### Purpose:
+
+Record the owner's Mental Omega 3.3.6 playtest on the rebuilt Linux Ares build with the Skirmish setup typewriter fix.
+
+#### Outcome:
+
+The owner booted the rebuilt tree root build (`build/linux-one/ra2yr-native` with the `../ra2yr-ares` extension, `--data-dir /home/vash/Games/.yrcombined --game=yr --mod=/run/media/vash/GIT/mental-omega`, sound on PipeWire, no `-noaudio`, with the extracted Mental Omega soundtrack and `thememo.ini` in the mod folder), played Mental Omega 3.3.6 for 42:04 (2,524 seconds, `START_ISO 2026-12-16T11:51:49-07:00`, `END_ISO 2026-12-16T12:33:53-07:00`, `EXIT_CODE 0`, session log `~/.local/state/RA2Native/play-sessions/20261216-115149.log`), and reported it worked great, including that the Skirmish setup country description now types out on its own. The session log has no fault, signal or trap lines; the run logged `ares: on (Antares, Ares 3.0p1 reconstruction; bullet area)`, `audio: playing on "Built-in Audio Analog Stereo" (driver pipewire, 44100 Hz stereo)`, and writes in `~/.local/share/RA2Native/Game/YR/Mods/mental-omega` (a 3,123,712-byte `SAVE0029.SAV` written at 11:53:43 and `RA2MO.ini` rewritten at 12:33:52). This is the build from commit `9581a6c` (tree flattened to the repository root, `platform/sdl/main.cpp` `gamefiles::` compile fix, the `yr/fixups.json` and `ra2/fixups.json` `WM_TIMER` rows, `.ai` entry 2). The core-syntax audit was performed: `.ai/core.md` is unchanged and shows no diff, entry 3 follows the canonical template and ordering, the log holds 3 entries against the 100-entry limit, and `.ai/core-reference.md` was revised in place at `DATA-003` with the playtest note.
+
+#### Next Steps:
+
+No work is pending on the Mental Omega launch or the typewriter fix; the owner continues testing, the `TOOL-015` `refinery_use_storage` harness cell flake stays open, and the `platform/sdl/main.cpp` compile fix and `WM_TIMER` rows remain to be offered upstream.
+
+#### Files Modified:
+
+None.
+
+#### Status:
+
+- Build: PASS
+- Deployment: PASS
+- User Test: PASS
+
+---

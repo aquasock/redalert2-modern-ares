@@ -1128,7 +1128,7 @@ Records are grouped in the order of the topic catalog, and numbered within each 
     - "ModDB: https://www.moddb.com/mods/mental-omega/downloads/mental-omega-330 and /mental-omega-336-patch-manual-update; https://mentalomega.com/ install page"
     - "Local extraction /run/media/vash/GIT/mental-omega, `mod.ini` written there"
     - "cncnet5mo.dll strings (Mental Omega 3.3.6 patch)"
-  verification: "Both archives were downloaded from the ModDB mirror links and their md5sum values matched the listing; extracted with unzip; the Linux Ares build loaded the mod (Ares on, `stringtable00.csf` 6,610 labels and `stringtable01.csf` 13,483 labels, 708 client maps listed), ran a 600-frame skirmish on `MapsMO\\Standard\\actionreaction.map`, and reached the main menu interactively (core-log entry 1)."
+  verification: "Both archives were downloaded from the ModDB mirror links and their md5sum values matched the listing; extracted with unzip; the Linux Ares build loaded the mod (Ares on, `stringtable00.csf` 6,610 labels and `stringtable01.csf` 13,483 labels, 708 client maps listed), ran a 600-frame skirmish on `MapsMO\\Standard\\actionreaction.map`, and reached the main menu interactively (core-log entry 1). Revised 2026-12-16 (core-log entry 3): the owner played Mental Omega 3.3.6 on this build for 42:04 (2524 s, exit code 0, session `20261216-115149.log`), sound on PipeWire, with the mod's extracted soundtrack in place, and reported it worked well."
 
 - record_id: TOOL-013
   kind: TOOL
