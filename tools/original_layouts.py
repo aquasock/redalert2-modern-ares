@@ -20,10 +20,12 @@ with their NoInit constructors anyway), nor are members only one layout has
 (reported). The output is a C++ table read by port/src/original_save.cpp.
 
     python3 tools/original_layouts.py --build <native build> --out <file.cpp> [--report r.json] [-j N]
-        [--target windows --cxx <llvm-mingw x86_64-w64-mingw32-clang++>]
+        [--target windows --cxx <llvm-mingw x86_64-w64-mingw32-clang++>] [--target linux [--cxx <clang++>]]
 
 The x86_64 Windows build (lane C15) pairs the i686 layouts with its own (LLP64: long is
 4 bytes as on VC6; pointers and the pointer-width rewrites, long long there, 8).
+The Linux build (lane L6) pairs them with the host's: LP64 and the Itanium C++ ABI as on the
+Mac, so the same layouts but for long double (16 bytes on x86_64 Linux, 8 on arm64 macOS).
 
 --game yr (lane Y10): the same for Yuri's Revenge (gamemd.exe's saves): the YR units
 (build/gen-yr/units, yr/data/original_save_types.txt) with the YR build's flags; for
@@ -36,6 +38,7 @@ import difflib
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -54,16 +57,33 @@ DIALECT = ['-std=c++17', '-fms-extensions', '-fms-compatibility', '-fdelayed-tem
 # long is 4 bytes and the pointer-width rewrites are long long; compiled by the build's own
 # llvm-mingw clang++ with its forced dialect header, as cmake/windows.cmake does).
 WIN_DIALECT = ROOT / 'platform/win/dialect_win.hpp'
+# The Linux build (lane L6): the host compiler's own target, as the build compiles the units (the Mac's flags
+# without -arch arm64, which clang refuses for an ELF target), and RA2PORT_ALLOW_HOST for prelude.hpp's arm64 check;
+# its forced dialect header first, as the build has it (lane L10: platform/linux/dialect_linux.hpp).
+LINUX_DIALECT = ROOT / 'platform/linux/dialect_linux.hpp'
 TRIPLES = {'i686': ['-target', 'i686-pc-windows-msvc', '-DRA2PORT_ALLOW_HOST'], 'arm64': ['-arch', 'arm64'],
-           'win64': ['-include', str(WIN_DIALECT)]}
-NATIVE = 'arm64'          # --target windows: 'win64'
-CXX = {'i686': 'clang++', 'arm64': 'clang++', 'win64': 'clang++'}
+           'win64': ['-include', str(WIN_DIALECT)], 'linux64': ['-include', str(LINUX_DIALECT), '-DRA2PORT_ALLOW_HOST', '-stdlib=libc++']}
+NATIVE = 'arm64'          # --target windows: 'win64'; --target linux: 'linux64'
+def default_cxx():
+    """The C++ compiler to dump layouts with: `clang++` where that name exists, else the versioned
+    package a distribution installs (Debian and Ubuntu ship clang++-21 with no unversioned symlink), so
+    the layout test runs without being told a compiler."""
+    for name in ('clang++', 'clang++-21', 'clang++-20', 'clang++-19', 'clang++-18'):
+        if shutil.which(name):
+            return name
+    return 'clang++'   # none found: the failed dump names it
+
+
+_CXX = default_cxx()
+CXX = {'i686': _CXX, 'arm64': _CXX, 'win64': _CXX, 'linux64': _CXX}
 # Builtin sizes per target (canonical types: typedefs resolved).
 SCALAR = {'char': 1, 'signed char': 1, 'unsigned char': 1, '_Bool': 1, 'bool': 1,
           'short': 2, 'unsigned short': 2, 'wchar_t': 2, 'char16_t': 2,
           'int': 4, 'unsigned int': 4, 'float': 4, 'char32_t': 4,
           'long long': 8, 'unsigned long long': 8, 'double': 8, 'long double': 8}
-LONG = {'i686': 4, 'arm64': 8, 'win64': 4}
+LONG = {'i686': 4, 'arm64': 8, 'win64': 4, 'linux64': 8}
+# long double where it is not VC6's 8 (lane L6): x87's 80 bits in 16 bytes on x86_64 Linux, IEEE quad on aarch64 Linux.
+LONG_DOUBLE = {'linux64': 16}
 KEYWORDS = re.compile(r'\b(class|struct|union|enum)\s+')
 
 
@@ -171,6 +191,8 @@ class Flattener:
         t = ' '.join(t.split())
         if t in ('long', 'unsigned long'):
             return LONG[self.triple]
+        if t == 'long double' and self.triple in LONG_DOUBLE:
+            return LONG_DOUBLE[self.triple]
         return SCALAR.get(t)
 
     def leaves(self, node, base, prefix, out, owner='', owner_base=0):
@@ -555,7 +577,7 @@ def yr_args(build, unit, triple, cache):
     inc = ['-I', str(YR_SDK), '-I', str(gen / 'hdr'), '-I', str(gen / 'hdr/vqalib')]
     if triple == 'i686':
         d = yr_i686_support(build, cache)
-        return (['clang++', '-target', 'i686-pc-windows-msvc', '-ffreestanding', '-U_MSC_VER', '-D_X86_=1',
+        return ([CXX['i686'], '-target', 'i686-pc-windows-msvc', '-ffreestanding', '-U_MSC_VER', '-D_X86_=1',
                  '-DRA2PORT_ALLOW_HOST'] + YR_DEFINES + ['-I', str(YR_SDK / 'i686')] + inc + DIALECT + YR_WARNINGS +
                 ['-include', str(d / 'prelude_i686.hpp'), '-include', str(d / 'yr_prelude_i686.h'),
                  '-idirafter', str(d / 'ov'), '-idirafter', str(yr_i686_headers(build)), str(unit)])
@@ -726,9 +748,11 @@ def main():
                          'member names (tools/original_save_compare.py, lane C17)')
     ap.add_argument('-j', type=int, default=8)
     ap.add_argument('--check', action='store_true', help='exit 1 when a problem is found (the test)')
-    ap.add_argument('--target', choices=('arm64', 'windows'), default='arm64',
-                    help='the native layouts: the arm64 game (default) or the x86_64 Windows one (LLP64)')
-    ap.add_argument('--cxx', help='the native compiler (--target windows: the build\'s x86_64-w64-mingw32-clang++)')
+    ap.add_argument('--target', choices=('arm64', 'windows', 'linux'), default='arm64',
+                    help='the native layouts: the arm64 game (default), the x86_64 Windows one (LLP64) or the Linux '
+                         'host\'s (LP64, lane L6)')
+    ap.add_argument('--cxx', help='the native compiler (--target windows: the build\'s x86_64-w64-mingw32-clang++; '
+                                  '--target linux: the build\'s clang++, default clang++)')
     ap.add_argument('--game', choices=('ra2', 'yr'), default='ra2',
                     help='the game: Red Alert 2 (default) or Yuri\'s Revenge (the YR units of a -DRA2_NATIVE_YR=ON build)')
     args = ap.parse_args()
@@ -741,6 +765,10 @@ def main():
         if not args.cxx:
             ap.error('--target windows needs --cxx (the build\'s llvm-mingw clang++)')
         CXX['win64'] = args.cxx
+    if args.target == 'linux':
+        NATIVE = 'linux64'
+        if args.cxx:
+            CXX['linux64'] = args.cxx
     build = args.build.resolve()
     gen = build / ('gen-yr' if GAME == 'yr' else 'gen')
     cache = gen / 'original_layouts'
@@ -823,7 +851,7 @@ def main():
                      'vtable pointers without an original vtable': sorted(MISSING_VTABLES)}
     lines = ['// generated by tools/original_layouts.py from data/original_save_types.txt: do not edit.',
              '// i686 (VC6) to %s field maps of the types read from the original game\'s saves (lane C6).'
-             % ('arm64' if NATIVE == 'arm64' else 'x86_64 Windows'),
+             % {'arm64': 'arm64', 'win64': 'x86_64 Windows', 'linux64': 'Linux (LP64)'}[NATIVE],
              '#include "%s"' % (ROOT / 'port/include/ra2port/original_layouts.hpp'), '',
              'extern "C" const OriginalLayoutOp ra2port_original_ops[] = {']
     first = 0

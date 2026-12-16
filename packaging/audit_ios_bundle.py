@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Audit the iOS app bundle (build-ios.command; Scout1247): it holds only the
 rebuilt game, its Info.plist, the SDL3 licence, the icon (packaging/icon), the
-signature and, in a release, the licence and source notices; never game data,
+signature, the launcher fonts' licences (the combined app: the fonts are built into
+its executable) and, in a release, the licence and source notices; never game data,
 a game executable or original code.
 
     python3 packaging/audit_ios_bundle.py build/ios-simulator/RA2.app [--game-exe <game.exe>]
@@ -33,6 +34,10 @@ OPTIONAL = {"PkgInfo", "_CodeSignature/CodeResources", "embedded.mobileprovision
 # The release's licence and source notices (packaging/notices.sh, added by packaging/make_release.sh; lane P98).
 NOTICES = {"licenses/" + n for n in ("LICENSE", "ra2-rebuild-LICENSE.md", "ra2-decomp-COPYING.md", "ra2-decomp-LICENSE",
                                      "tibsun-LICENSE.md", "THIRD_PARTY.md", "SOURCE.txt", "README.txt")}
+# The combined app's launcher fonts are built into its executable (lane P106): their licences, in every bundle that
+# carries them (the build adds them; notices.sh too). Font files themselves never sit in the bundle.
+FONT_LICENCES = {"licenses/Oxanium-OFL.txt", "licenses/IBMPlex-OFL.txt"}
+NOTICES |= FONT_LICENCES
 GAME_EXTENSIONS = {".mix", ".mmx", ".exe", ".dll", ".tlb", ".ini", ".map", ".mpr", ".csf", ".pkt", ".bik",
                    ".vqa", ".shp", ".pal", ".aud", ".wav", ".sav", ".str", ".yrm", ".vxl", ".hva", ".tem", ".sno",
                    ".urb", ".des", ".lun", ".ubn", ".dsk"}
@@ -63,6 +68,8 @@ def main():
     if any(p.is_symlink() for p in bundle.rglob("*")):
         failures.append("the bundle has symbolic links")
     files = {p.relative_to(bundle).as_posix() for p in bundle.rglob("*") if p.is_file()}
+    if args.executable == "RA2YR":
+        required |= FONT_LICENCES
     if required - files:
         failures.append("missing: %s" % sorted(required - files))
     if files - required - OPTIONAL - NOTICES:

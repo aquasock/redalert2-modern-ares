@@ -219,6 +219,7 @@ Uint32 const kScriptedZoom = SDL_EVENT_USER + 0x5D;      // input script "zoom F
 Uint32 const kScriptedMapCheck = SDL_EVENT_USER + 0x5E;  // input script "mapcheck" (lane C16)
 Uint32 const kScriptedDump = SDL_EVENT_USER + 0x5F;      // input script "dump" (lane C16)
 Uint32 const kScriptedWindow = SDL_EVENT_USER + 0x60;    // input script "window W H|minimize|restore|maximize" (lane P48)
+Uint32 const kScriptedExitGame = SDL_EVENT_USER + 0x61;  // input script "exitgame" (lane P106)
 std::string window_dump_to;    // lane P21: the step server's screenshot file (ra2port_screenshot)
 bool window_dump_now = false;   // the next present writes RA2_NATIVE_WINDOW_DUMP's picture whatever its period
 void (*before_exit)() = nullptr;     // the app's settings (main.cpp)
@@ -290,10 +291,19 @@ void apply_mouse_grab()
     bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
     SDL_SetWindowMouseGrab(window, fullscreen);
 }
+// The fullscreen state as it was last changed, for the quit path (Scout1250). `save_app_settings`
+// asks for the window's live state at exit and the window can already be gone by then -- measured:
+// launched with `fullscreen=1`, never toggled, quit, and the settings file got `fullscreen=0`, so
+// the player had to set it again at every start. Every change passes through set_fullscreen, and
+// the window's own SDL_EVENT_WINDOW_ENTER/LEAVE_FULLSCREEN covers the rest, so the latch is as
+// current as the window was.
+bool fullscreen_latched = false;
+
 void set_fullscreen(bool on)
 {
     if (!window) return;
     SDL_SetWindowFullscreen(window, on);
+    fullscreen_latched = on;
     SDL_SyncWindow(window);
     apply_mouse_grab();
     fprintf(stderr, "host: %s\n", on ? "fullscreen" : "windowed");
@@ -1821,6 +1831,7 @@ void pump_events()
             quit();
             break;
         case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+            fullscreen_latched = e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
             apply_mouse_grab();
             layout_dirty = true;
             break;
@@ -2751,6 +2762,16 @@ void script_parse_line(char *line)
             script_out->push_back(s);
             return;
         }
+        if (action == "exitgame") {
+            // exitgame: the game ends as the main menu's Exit Game and its question's OK end it
+            // (ra2port::request_game_exit, the toggle's path without the toggle): WinMain returns
+            // (lane P106's tests: the combined app back to its launcher).
+            Scripted s = {frame, {}, std::string()};
+            if (script_ms >= 0) { s.ms = script_ms; s.frame = 0x7FFFFFFF; s.dialog = script_dialog; }
+            s.event.type = kScriptedExitGame;
+            script_out->push_back(s);
+            return;
+        }
         if (action == "window" || action == "minimize" || action == "restore" || action == "maximize") {
             // window W H / minimize / restore / maximize: the window's size changed as the player's
             // window controls change it, through SDL (lane P48's tests: the map after a resize).
@@ -3003,6 +3024,11 @@ void play(Scripted &s, int number)
             toolbar_tapped((int)e.user.code);
             return;
         }
+        if (e.type == kScriptedExitGame) {
+            fprintf(stderr, "input-script: frame %d: exit game\n", number);
+            ra2port::request_game_exit();
+            return;
+        }
         if (e.type == kScriptedDump) {
             window_dump_now = true;
             redraw();
@@ -3182,10 +3208,11 @@ void game_held(bool on)
 
 // The game's own icon on its window (lane C15d: the class icon from the user's game.exe,
 // read at run time): the title bar and the taskbar on Windows. The Mac and iOS apps keep
-// their bundle icons (an SDL window icon would replace the Dock's).
+// their bundle icons (an SDL window icon would replace the Dock's). Linux (lane L7) has no
+// bundle and no icon in the repo, so its window takes game.exe's icon as Windows does.
 void set_window_icon(void *host_window, const uint32_t *argb, int width, int height)
 {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
     SDL_Window *w = (SDL_Window *)host_window;
     SDL_Surface *icon = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_ARGB8888, (void *)argb, width * 4);
     if (w && icon) {
@@ -3371,13 +3398,26 @@ void ra2_sdl_host_release()
     if (audio_stream) SDL_DestroyAudioStream(audio_stream);
     audio_stream = nullptr;
     if (window) SDL_StopTextInput(window);
+    // The touch controls over the window (iOS: the toolbar, Keys and Skip) go with the game: the next
+    // engine shows its own, and the launcher (lane P106: back to it after Exit Game) has none.
+    hostos::toolbar_show(false);
+    hostos::keys_button_show(false);
+    hostos::skip_button_show(false);
+    // The touches' own gestures (ra2_install_sdl_host) were this game's: SDL's mouse from touches is
+    // back on for whatever the window shows next (the launcher takes fingers itself either way).
+    SDL_ResetHint(SDL_HINT_TOUCH_MOUSE_EVENTS);
     if (renderer) SDL_DestroyRenderer(renderer);   // its textures with it
     renderer = nullptr;
     texture = nullptr;
     fprintf(stderr, "host: released for the next engine (window kept)\n");
 }
 // The window's fullscreen state at exit (remembered in the settings).
-bool ra2_sdl_host_fullscreen() { return is_fullscreen(); }
+// The latched state, not a live query (Scout1250): at the quit the window is gone or already
+// restored to windowed, and the live answer then is false whatever the player had. The latch is
+// kept current by set_fullscreen and by the window's own enter/leave events, which is every way
+// the state changes; the window's live flag is folded in while it exists, so a fullscreen the
+// host never saw (a window manager's) still counts.
+bool ra2_sdl_host_fullscreen() { return fullscreen_latched || is_fullscreen(); }
 
 // Lane C18: the left button's last press was a touch's (link/native_modern_controls.cpp).
 extern "C" int ra2_host_touch_click(void) { return left_press_touch ? 1 : 0; }

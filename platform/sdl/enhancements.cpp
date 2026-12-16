@@ -35,7 +35,9 @@ void ra2_host_set_touch_hold(int ms);
 void ra2_host_set_touch_oneshot(bool on);
 
 // The host's fullscreen shortcut (host.cpp): Alt+Return on Windows, the Command key's on the Mac.
-#if defined(_WIN32)
+// Linux (lane L7) names Alt+Return too: host.cpp takes it everywhere, and the desktop keeps the
+// Super key (SDL's GUI modifier, the Command key's place) for itself.
+#if defined(_WIN32) || defined(__linux__)
 #define RA2_FULLSCREEN_KEYS "Alt+Return"
 #else
 #define RA2_FULLSCREEN_KEYS "Cmd+Return or Cmd+F"
@@ -260,7 +262,8 @@ const Row &row_at(int i) { return *shown()[i]; }
 // The rows that name an input name the input of the platform the page runs on (user report,
 // 2026-11-16: the page spoke of gestures on the Mac and Windows): a touch screen's taps and
 // pinches (iOS; RA2_NATIVE_TOUCH_UI on the Mac), the Mac's trackpad and mouse, Windows' mouse.
-// The table above holds the Mac's words.
+// The table above holds the Mac's words. Linux (lane L7) takes the Mac's: SDL turns a Wayland or
+// X11 (XInput2) trackpad pinch into SDL_EVENT_PINCH_UPDATE as it does the Mac's.
 enum class Input { touch, mac, windows };
 Input platform_input()
 {

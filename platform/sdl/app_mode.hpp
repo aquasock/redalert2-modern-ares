@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "ra2port/game_builds.hpp"
+#include "game_files.hpp"
 #include "host_os.hpp"
 
 namespace app {
@@ -72,22 +73,19 @@ void make_dirs(std::string const &path)
         if (i == path.size() || separator) mkdir(path.substr(0, i).c_str(), 0755);
     }
 }
-bool is_dir(std::string const &path)
-{
-    struct stat st;
-    return !path.empty() && stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-}
-bool is_file(std::string const &path)
-{
-    struct stat st;
-    return !path.empty() && stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-}
+bool is_dir(std::string const &path) { return gamefiles::is_dir(path); }
+bool is_file(std::string const &path) { return gamefiles::is_file(path); }
 
 std::string exe_path() { return hostos::executable_path(); }
 // Launched as an app (RA2.app's executable, Contents/MacOS/; the iOS app).
 bool in_bundle() { return hostos::launched_as_app(); }
 
 // ---- settings: "key=value" lines ---------------------------------------
+std::string trim(std::string const &text)
+{
+    size_t a = text.find_first_not_of(" \t"), b = text.find_last_not_of(" \t");
+    return a == std::string::npos ? std::string() : text.substr(a, b - a + 1);
+}
 struct Settings {
     std::map<std::string, std::string> values;
     std::string get(const char *key) const
@@ -107,7 +105,7 @@ struct Settings {
             char *eq = strchr(line, '=');
             if (!eq) continue;
             *eq = 0;
-            values[line] = eq + 1;
+            values[trim(line)] = trim(eq + 1);     // (spaces around a hand-edited '=' allowed)
         }
         fclose(f);
     }
@@ -116,29 +114,42 @@ struct Settings {
         std::string path = settings_path();
         size_t slash = path.rfind('/');
         if (slash != std::string::npos) make_dirs(path.substr(0, slash));
+        // The file is the player's to edit too (lane P106; docs/PLAYING.md "The settings file"): its
+        // comments, blank lines and order are kept, each key's line gets the current value, a key
+        // no longer set loses its line and new keys follow at the end.
+        std::vector<std::string> out;
+        std::map<std::string, bool> written;
+        if (FILE *old = fopen(path.c_str(), "r")) {
+            char line[4096];
+            while (fgets(line, sizeof line, old)) {
+                std::string l = line;
+                while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+                size_t eq = l.find('=');
+                if (l.empty() || l[0] == '#' || eq == std::string::npos) { out.push_back(l); continue; }
+                std::string key = trim(l.substr(0, eq));
+                auto it = values.find(key);
+                if (it == values.end() || written[key]) continue;
+                out.push_back(key + "=" + it->second);
+                written[key] = true;
+            }
+            fclose(old);
+        } else {
+            out.push_back("# RA2 settings: key=value lines (docs/PLAYING.md, \"The settings file\"). Edit with the app closed.");
+        }
+        for (auto const &kv : values)
+            if (!written[kv.first]) out.push_back(kv.first + "=" + kv.second);
         std::string tmp = path + ".tmp";
         FILE *f = fopen(tmp.c_str(), "w");
         if (!f) return;
-        fprintf(f, "# Red Alert 2 (native) settings: written by the app\n");
-        for (auto const &kv : values) fprintf(f, "%s=%s\n", kv.first.c_str(), kv.second.c_str());
+        for (std::string const &l : out) fprintf(f, "%s\n", l.c_str());
         fclose(f);
         rename(tmp.c_str(), path.c_str());
     }
 };
 
 // ---- the installation ---------------------------------------------------
-// A file in dir by name, any case (installations differ: RA2.MIX, ra2.mix).
-std::string find_file(std::string const &dir, const char *name)
-{
-    DIR *d = opendir(dir.c_str());
-    if (!d) return "";
-    std::string found;
-    while (struct dirent *e = readdir(d)) {
-        if (!strcasecmp(e->d_name, name)) { found = dir + "/" + e->d_name; break; }
-    }
-    closedir(d);
-    return found;
-}
+// A file in dir by name, any case (installations differ: RA2.MIX, ra2.mix): game_files.hpp.
+std::string find_file(std::string const &dir, const char *name) { return gamefiles::find_file(dir, name); }
 // The game this host is built for (lane Y2): yr-native's host is compiled with RA2_NATIVE_YR and
 // reads gamemd.exe (ra2port/game_builds.hpp); the RA2 game's reads game.exe.
 #ifdef RA2_NATIVE_YR
@@ -146,54 +157,18 @@ constexpr ra2build::Game kHostGame = ra2build::Game::yr;
 #else
 constexpr ra2build::Game kHostGame = ra2build::Game::ra2;
 #endif
-// The MIX files a base Red Alert 2 installation has: the missing ones, or "". Yuri's Revenge
-// (lane Y7) reads both games' MIX files: its own four as well.
-std::string missing_mix(std::string const &dir, ra2build::Game game = kHostGame)
-{
-    static const char *const required[] = {"ra2.mix", "language.mix", "multi.mix", "theme.mix",
-                                           "ra2md.mix", "langmd.mix", "multimd.mix", "thememd.mix"};
-    std::string missing;
-    for (const char *name : required) {
-        if (game != ra2build::Game::yr && !strncmp(name + strlen(name) - 6, "md.mix", 6)) continue;
-        if (!is_file(find_file(dir, name))) missing += (missing.empty() ? "" : ", ") + std::string(name);
-    }
-    return missing;
-}
+// The MIX files a base Red Alert 2 installation has: the missing ones, or "" (game_files.hpp).
+std::string missing_mix(std::string const &dir, ra2build::Game game = kHostGame) { return gamefiles::missing_mix(dir, game); }
 
 // The settings key of a game.exe chosen elsewhere: one per game, since the combined app's two
 // engines share the settings file (lane Y5).
 constexpr const char *kExeKey = kHostGame == ra2build::Game::yr ? "yr_game_exe" : "game_exe";
-enum class Exe { missing, supported, other };
-// Why the last checked game.exe was refused (ra2build::classify).
-std::string &exe_reason() { static std::string r; return r; }
+using gamefiles::Exe;
+// Why the last checked game.exe was refused (ra2build::classify; game_files.hpp).
+using gamefiles::exe_reason;
 Exe check_exe(std::string const &path, std::string &digest, long long &size, ra2build::Game game = kHostGame)
 {
-    digest.clear();
-    size = 0;
-    FILE *f = path.empty() ? nullptr : fopen(path.c_str(), "rb");
-    if (!f) return Exe::missing;
-    ra2build::Sha256 whole;
-    unsigned char buf[65536];
-    size_t n;
-    std::vector<unsigned char> file;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
-        whole.update(buf, n);
-        file.insert(file.end(), buf, buf + n);
-        size += (long long)n;
-    }
-    fclose(f);
-    char hex[65];
-    whole.hex(hex);
-    digest = hex;
-    // The target, or another build with the target's data (ra2port/game_builds.hpp).
-    ra2build::Kind kind = ra2build::classify(file.data(), file.size(), digest, [](unsigned char const *p, size_t len) {
-        ra2build::Sha256 part;
-        part.update(p, len);
-        char h[65];
-        part.hex(h);
-        return std::string(h);
-    }, &exe_reason(), game);
-    return kind == ra2build::Kind::other ? Exe::other : Exe::supported;
+    return gamefiles::check_exe(path, digest, size, game);
 }
 
 // ---- dialogs (SDL: NSAlert and NSOpenPanel on macOS) --------------------
@@ -272,6 +247,11 @@ std::string wait_pick(Pick &p)
 #if defined(_WIN32)
 const char *const kDefaultFolder = nullptr;
 const char kOwnFiles[] = "in your AppData folder";
+#elif defined(__linux__)
+// Linux (lane L1): the home folder (games live anywhere there: Steam's library, Wine
+// prefixes); the app's own files are host_linux.cpp's XDG data folder.
+const char *const kDefaultFolder = getenv("HOME");
+const char kOwnFiles[] = "in ~/.local/share/RA2Native";
 #else
 const char *const kDefaultFolder = "/Applications";
 const char kOwnFiles[] = "in your Library";
@@ -396,69 +376,21 @@ bool setup(Settings &settings, bool force, std::string &data_dir, std::string &g
 }
 
 // ---- iOS: the game files imported once into the app (Scout1247) ----------
-// An iOS app cannot read a folder in place from one start to the next, so the
-// first start copies the files the native game reads from the folder the user
-// picks (Files: a Mac share, a USB drive, On My iPhone) into the app's own
-// Library/Application Support/RA2Native/GameData, names lower-cased (the
-// container's volume is case-sensitive; the port's lookups ignore case), then
-// checks them: the four base MIX files, a supported game.exe and BINKW32.DLL.
-// The copy is built beside the old one and swapped in by rename, so a failed or
-// cancelled import keeps the previous files. Later starts skip the picker.
-// Only these names are copied (base Red Alert 2; Yuri's Revenge files and
-// everything else stay behind): never code to run, only data and the two
-// Windows files the port reads data from (game.exe's tables and dialogs,
-// BINKW32.DLL's Bink tables). Yuri's Revenge's app (lane Y7) takes its own
-// files as well (gamemd.exe instead of game.exe, ra2md/langmd/multimd/thememd.mix,
-// expandmd*, mapsmd*, movmd*, ecachemd*, elocalmd*) beside the RA2 MIX files it
-// also reads.
-bool import_wanted(std::string const &lower)
-{
-    auto ends = [&](const char *suffix) {
-        size_t n = strlen(suffix);
-        return lower.size() > n && lower.compare(lower.size() - n, n, suffix) == 0;
-    };
-    auto numbered = [&](const char *stem, const char *ext) {   // stem + digits + ext
-        size_t a = strlen(stem), b = strlen(ext);
-        if (lower.size() <= a + b || lower.compare(0, a, stem) != 0 || !ends(ext)) return false;
-        for (size_t i = a; i < lower.size() - b; ++i) if (lower[i] < '0' || lower[i] > '9') return false;
-        return true;
-    };
-    if (lower == ra2build::exe_name(kHostGame) || lower == "binkw32.dll") return true;
+// The import itself is in game_files.hpp (shared with the combined app's launcher, lane P106).
+// The one-game app (RA2_NATIVE_ENGINE, lanes Y8/Y9): each game's import takes both games' files,
+// links what it has already and keeps the files imported before.
 #ifdef RA2_NATIVE_ENGINE
-    // Both games in one app (lane Y8, ra2yr-one): each game's import takes both games' files, so
-    // the other game finds its own in the same GameData (an import replaces the whole folder).
-    if (lower == ra2build::exe_name(ra2build::Game::ra2) || lower == ra2build::exe_name(ra2build::Game::yr)) return true;
-    constexpr bool yr_files = true;
+constexpr bool kImportBothGames = true;
 #else
-    constexpr bool yr_files = kHostGame == ra2build::Game::yr;
+constexpr bool kImportBothGames = false;
 #endif
-    for (const char *name : {"ra2.mix", "language.mix", "multi.mix", "theme.mix", "wdt.mix"}) if (lower == name) return true;
-    for (const char *stem : {"maps", "movies", "expand", "ecache", "elocal"}) if (numbered(stem, ".mix")) return true;
-    if (yr_files) {
-        for (const char *name : {"ra2md.mix", "langmd.mix", "multimd.mix", "thememd.mix"}) if (lower == name) return true;
-        for (const char *stem : {"expandmd", "mapsmd", "movmd", "ecachemd", "elocalmd"}) if (numbered(stem, ".mix")) return true;
-    }
-    for (const char *ext : {".mmx", ".map", ".mpr", ".ini", ".csf", ".pkt"}) if (ends(ext)) return true;
-    return false;
-}
 
 std::string game_data_dir() { return support_dir() + "/GameData"; }
 
 // The imported files are complete (for this game, or the given one): "" or why not.
 std::string imported_problem(std::string const &dir, ra2build::Game game = kHostGame)
 {
-    if (!is_dir(dir)) return "no game files have been imported";
-    std::string missing = missing_mix(dir, game);
-    if (!missing.empty()) return "missing " + missing;
-    if (!is_file(dir + "/binkw32.dll")) return "missing BINKW32.DLL";
-    std::string digest;
-    long long size = 0;
-    Exe exe = check_exe(dir + "/" + ra2build::exe_name(game), digest, size, game);
-    std::string name = ra2build::exe_name(game);
-    if (exe == Exe::missing) return "missing " + name;
-    if (exe == Exe::other)
-        return name + " is a build the native game cannot read (" + exe_reason() + "). " + ra2build::refusal_advice(game, digest);
-    return "";
+    return gamefiles::imported_problem(dir, game);
 }
 
 // The one-game app (lane Y9): the other game's files are complete in GameData, so declining this
@@ -469,162 +401,15 @@ bool other_game_ready()
     return imported_problem(game_data_dir(), kHostGame == ra2build::Game::yr ? ra2build::Game::ra2 : ra2build::Game::yr).empty();
 }
 
-bool copy_file(std::string const &from, std::string const &to)
-{
-    int in = open(from.c_str(), O_RDONLY);
-    if (in < 0) return false;
-    int out = open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    bool ok = out >= 0;
-    static char buf[1 << 20];
-    while (ok) {
-        ssize_t n = read(in, buf, sizeof buf);
-        if (n == 0) break;
-        if (n < 0) { if (errno == EINTR) continue; ok = false; break; }
-        for (ssize_t done = 0; ok && done < n;) {
-            ssize_t w = write(out, buf + done, (size_t)(n - done));
-            if (w < 0 && errno == EINTR) continue;
-            if (w <= 0) ok = false;
-            else done += w;
-        }
-    }
-    if (out >= 0 && close(out) != 0) ok = false;
-    close(in);
-    return ok;
-}
-
-// Two files with the same contents, as far as an import needs to know (lane Y9): the same size,
-// and the same bytes when small (a game's MIX files are told apart by name and size).
-bool same_file(std::string const &a, std::string const &b)
-{
-    struct stat sa, sb;
-    if (stat(a.c_str(), &sa) != 0 || stat(b.c_str(), &sb) != 0 || !S_ISREG(sa.st_mode) || !S_ISREG(sb.st_mode)) return false;
-    if (sa.st_size != sb.st_size) return false;
-    if (sa.st_size > (16 << 20)) return true;
-    FILE *fa = fopen(a.c_str(), "rb"), *fb = fopen(b.c_str(), "rb");
-    bool same = fa && fb;
-    static char ba[1 << 16], bb[1 << 16];
-    while (same) {
-        size_t na = fread(ba, 1, sizeof ba, fa), nb = fread(bb, 1, sizeof bb, fb);
-        if (na != nb || memcmp(ba, bb, na) != 0) same = false;
-        if (na == 0) break;
-    }
-    if (fa) fclose(fa);
-    if (fb) fclose(fb);
-    return same;
-}
-
-void remove_tree(std::string const &path)
-{
-    if (DIR *d = opendir(path.c_str())) {
-        while (struct dirent *e = readdir(d)) {
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-            std::string child = path + "/" + e->d_name;
-            if (is_dir(child)) remove_tree(child);
-            else unlink(child.c_str());
-        }
-        closedir(d);
-    }
-    rmdir(path.c_str());
-}
-
-// A start after an import that stopped between its two renames finds the
-// previous files under GameData.previous: they are put back.
-void recover_import()
-{
-    std::string dir = game_data_dir(), previous = dir + ".previous";
-    if (!is_dir(dir) && is_dir(previous)) rename(previous.c_str(), dir.c_str());
-}
+// A start after an import that stopped between its two renames: the previous files put back.
+void recover_import() { gamefiles::recover_import(game_data_dir()); }
 
 // Copies the wanted files of source into GameData; "" or the reason it failed
 // (the previous files are kept then).
 std::string import_game_files(std::string source)
 {
-    while (source.size() > 1 && source.back() == '/') source.pop_back();
-    std::string dir = game_data_dir(), staging = dir + ".importing", previous = dir + ".previous";
-    char real_source[PATH_MAX], real_support[PATH_MAX];
-    make_dirs(support_dir());
-    if (realpath(source.c_str(), real_source) && realpath(support_dir().c_str(), real_support) &&
-        !strncmp(real_source, real_support, strlen(real_support)))
-        return "choose a folder outside the app's own files";
-    remove_tree(staging);
-    make_dirs(staging);
-    DIR *d = opendir(source.c_str());
-    if (!d) return "the folder cannot be read (" + std::string(strerror(errno)) + ")";
-    std::vector<std::string> names;
-    std::map<std::string, std::string> by_lower;
-    std::string problem;
-    while (struct dirent *e = readdir(d)) {
-        std::string lower = e->d_name;
-        for (char &c : lower) c = (char)tolower((unsigned char)c);
-        if (lower.compare(0, 2, "._") == 0 || !import_wanted(lower)) continue;
-        std::string from = source + "/" + e->d_name;
-        struct stat st;
-        if (lstat(from.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;     // ordinary files only
-        if (!by_lower.emplace(lower, e->d_name).second) { problem = "two files are named " + lower + " apart from case"; break; }
-    }
-    closedir(d);
-    long long bytes = 0;
-    int files = 0;
-    int linked = 0;
-    for (auto const &kv : by_lower) {
-        if (!problem.empty()) break;
-#ifdef RA2_NATIVE_ENGINE
-        // The one-game app (lane Y9): a file imported before that is the same as the folder's
-        // (the same size; small files also the same bytes) is linked, not copied again (a Yuri's
-        // Revenge import from the full installation copies only Yuri's Revenge's files).
-        if (same_file(source + "/" + kv.second, dir + "/" + kv.first) && link((dir + "/" + kv.first).c_str(), (staging + "/" + kv.first).c_str()) == 0) {
-            ++linked;
-            ++files;
-            continue;
-        }
-#endif
-        if (!copy_file(source + "/" + kv.second, staging + "/" + kv.first)) problem = "copying " + kv.second + " failed (" + strerror(errno) + ")";
-        struct stat st;
-        if (stat((staging + "/" + kv.first).c_str(), &st) == 0) bytes += st.st_size;
-        ++files;
-    }
-#ifdef RA2_NATIVE_ENGINE
-    // The one-game app (lane Y9): an import adds to the files imported before (the Red Alert 2
-    // app's import, then a folder with Yuri's Revenge's files), keeping each file the chosen
-    // folder does not have; a file it has replaces the old one. Hard links in the same volume
-    // (a copy where linking fails), so nothing is copied twice.
-    int kept = 0;
-    if (problem.empty() && is_dir(dir)) {
-        if (DIR *old = opendir(dir.c_str())) {
-            while (struct dirent *e = readdir(old)) {
-                std::string name = e->d_name;
-                if (name == "." || name == ".." || by_lower.count(name)) continue;
-                std::string from = dir + "/" + name, to = staging + "/" + name;
-                struct stat st;
-                if (lstat(from.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-                if (link(from.c_str(), to.c_str()) != 0 && !copy_file(from, to)) {
-                    problem = "keeping the imported " + name + " failed (" + strerror(errno) + ")";
-                    break;
-                }
-                ++kept;
-            }
-            closedir(old);
-        }
-    }
-    if (kept || linked) fprintf(stderr, "app: import keeps %d file(s) imported before and %d the same as the folder's\n", kept, linked);
-#endif
-    if (problem.empty()) problem = imported_problem(staging);
-    if (!problem.empty()) {
-        remove_tree(staging);
-        fprintf(stderr, "app: import from %s failed: %s\n", source.c_str(), problem.c_str());
-        return problem;
-    }
-    remove_tree(previous);
-    if (is_dir(dir) && rename(dir.c_str(), previous.c_str()) != 0) { remove_tree(staging); return "the old files could not be moved aside"; }
-    if (rename(staging.c_str(), dir.c_str()) != 0) {
-        rename(previous.c_str(), dir.c_str());
-        remove_tree(staging);
-        return "the new files could not be put in place";
-    }
-    remove_tree(previous);
-    hostos::exclude_from_backup(dir.c_str());     // the user can import them again
-    fprintf(stderr, "app: imported %d files (%lld bytes) from %s into %s\n", files, bytes, source.c_str(), dir.c_str());
-    return "";
+    return gamefiles::import_game_files(source, support_dir(), game_data_dir(), kHostGame, kImportBothGames,
+                                        hostos::exclude_from_backup);
 }
 
 struct ImportPick { bool done = false; std::string path, error; };

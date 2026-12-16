@@ -162,6 +162,11 @@ def main():
         else:
             # The picture's scale: the window over the mode's (the nominal screen fits the window).
             k = min(ww / float(mode[0]), wh / float(mode[1]))
+        # A window dump is the window's device pixels, the window size is in points: on a 2x desktop (a Retina Mac,
+        # a Linux desktop at 200%) a 1280x720 window dumps 2560x1440. Take the rectangle into the dump's pixels.
+        dw, dh, _ = read_bmp(zoom_dump)
+        d = dw / float(ww)
+        ww, wh, k = dw, dh, k * d
         want = ((ww - 800 * k) / 2, (wh - 600 * k) / 2, (ww + 800 * k) / 2 - 1, (wh + 600 * k) / 2 - 1)
         if any(abs(p - q) > EDGE + 1 for p, q in zip(zoom_box, want)):
             failures.append('%s: the Options page at %s, the menu\'s rectangle is %s' % (name, zoom_box,

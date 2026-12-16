@@ -214,6 +214,33 @@ bool engine_restart_possible() { return false; }
 #include <string>
 extern "C" int ra2_enh_sidebar_height(int screen_height);   // platform/sdl/enhancements.cpp
 void ra2_enhancements_store(std::string (*get)(const char *), void (*set)(const char *, const char *));
+
+// A plain launch (not the packaged app: Linux, and a terminal start on the Mac) keeps the same
+// settings file and the same Enhancements page as the app, so a choice made on the page survives a
+// restart. It used to be app-only: `launched_as_app()` is false on Linux, so `app_mode` was false,
+// and both `ra2_enhancements_store` and the save-on-exit call sat inside the app block -- nothing was
+// written and there was no settings file at all, so Fullscreen, Scale movies and every other row was
+// lost when the game quit.
+// A --run-to test run writes nothing (its environment and its write folder are the test's), and
+// RA2_NATIVE_SETTINGS names another file for the first-run tests, which both paths honour.
+void install_settings_without_app()
+{
+    app_settings.load();
+    ra2_enhancements_store(enhancement_get, enhancement_set);
+    // The saved Fullscreen has to be applied, and the app settings saved on the way out (Scout1250,
+    // the user: "fullscreen still does not remember its previous state"). Two halves were missing
+    // on a plain launch. Opening the window took want_fullscreen from `ra2_sdl_host_options`, which
+    // only the packaged-app path called, so the saved value was read and never used: every launch
+    // started windowed. And quitting went through the host's `quit()`, which saves RA2.INI
+    // (`ra2_native_save_settings`) and then calls `_exit(0)` -- that skips atexit, so the settings
+    // file was not written either. `ra2_sdl_host_options` sets both the fullscreen the window opens
+    // with and the on-quit save, so the same call the app makes fixes each; `app` stays false,
+    // which keeps the focus pause off and leaves RA2_NATIVE_FOCUS_PAUSE to ra2_install_sdl_host.
+    // The window may already be fullscreen (Alt+Return) when the game ends: save_app_settings
+    // records the live state, not the toggle.
+    ra2_sdl_host_options(false, app_settings.get("fullscreen") == "1", save_and_restart);
+    atexit(save_app_settings);
+}
 #endif
 
 #ifdef RA2_NATIVE_GAME
@@ -1192,6 +1219,11 @@ int main(int argc, char **argv)
         ra2_native_original_records();
     }
     if (!smoke) {
+#ifdef RA2_APP_MODE
+        // A test run (--run-to) keeps its own environment and its write folder and writes no settings:
+        // a recorded run must neither inherit nor change a player's saved file.
+        if (!app_mode && !run_to) install_settings_without_app();
+#endif
         // Hand over to the game: it creates its window through CreateWindowExA
         // (the host hook opens the SDL window) and runs its own message loop.
         ra2_install_sdl_host();
@@ -1238,9 +1270,16 @@ int main(int argc, char **argv)
         // the process then ends here, as the Outpost 2 port's Exit does (its callbacks
         // return SDL_APP_SUCCESS and SDL ends the app). exit() runs the atexit handlers
         // (save_app_settings). The Mac's main returns and the process ends as before.
+#ifdef RA2_NATIVE_ENGINE
+        // The combined app (lane P106): the thin host goes back to its launcher.
+        fprintf(stderr, "app: WinMain returned %d: back to the launcher\n", code);
+        fflush(stderr);
+        return code;
+#else
         fprintf(stderr, "app: WinMain returned %d: exit\n", code);
         fflush(stderr);
         exit(code);
+#endif
 #endif
         return code;
     }

@@ -185,17 +185,26 @@ def main():
     ap.add_argument('--system-libs', nargs='*', default=[])
     ap.add_argument('--frameworks', nargs='*', default=[])
     ap.add_argument('--sdk', default='', help="the SDK whose system libraries count (the iOS build's; lane Y7)")
-    ap.add_argument('--target', choices=('apple', 'windows'), default='apple', help='object format (lane Y13: x86_64 Windows)')
+    ap.add_argument('--target', choices=('apple', 'windows', 'linux'), default='apple',
+                    help='object format (lane Y13: x86_64 Windows; lane L2: x86_64 Linux)')
     ap.add_argument('--nm', default='nm', help="nm for the objects (Windows: the toolchain's llvm-nm)")
     ap.add_argument('--sysroot', default='', help='Windows: the mingw-w64 sysroot')
+    ap.add_argument('--cxx', default='clang++', help="Linux: the build's C++ compiler (its driver finds the system libraries)")
     a = ap.parse_args()
     if a.target == 'windows':
         link_closure.NM, link_closure.PREFIX = a.nm, '_'
+    elif a.target == 'linux':
+        # ELF names read in the Mach-O spelling, as link_closure.py --target linux reads them (lane L3).
+        link_closure.NM, link_closure.PREFIX = a.nm, '_'
+        link_closure.LINKER_PREFIXES = ('___start_', '___stop_')
+        link_closure.CXXFILT_FLAGS = ['--strip-underscore']
 
     paths = [l.strip() for l in a.inputs.read_text().splitlines() if l.strip()] + [str(p) for p in a.host]
     paths = [p for p in paths if not p.endswith(a.out.with_suffix('.cpp.o').name)]
     if a.target == 'windows':
         system = link_closure.windows_system_exports(a.sysroot, a.system_libs)
+    elif a.target == 'linux':
+        system = link_closure.linux_system_exports(a.cxx, [l for l in a.system_libs if l])
     else:
         system = link_closure.system_exports(a.sdk, frameworks=a.frameworks, libs=a.system_libs)
     link_closure.DATA_FROM = RDATA[0]
@@ -354,8 +363,8 @@ def main():
             '    {0x%08X, %d, %s, %d},' % p for p in sorted(places)] + ['    {0, 0, 0, 0}};', '}', '']
     a.out.parent.mkdir(parents=True, exist_ok=True)
     body = '\n'.join(text)
-    if a.target == 'windows':
-        import coff_asm_labels   # the COFF spellings of the labels (no leading underscore)
+    if a.target in ('windows', 'linux'):
+        import coff_asm_labels   # the COFF spellings of the labels (no leading underscore; ELF's are the same)
         body = coff_asm_labels.coff_text(body)
     a.out.write_text(body)
     a.out.with_suffix('.json').write_text(json.dumps({k: sorted(v) for k, v in report.items()}, indent=1) + '\n')

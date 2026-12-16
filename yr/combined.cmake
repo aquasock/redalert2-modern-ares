@@ -10,6 +10,12 @@
 if(NOT RA2_NATIVE_COMBINED)
   return()
 endif()
+if(ra2_yr_linux AND RA2_NATIVE_ONE_EXECUTABLE)
+  # x86_64 Linux (lane L8): the engines are shared objects (the Mac's bundles); ra2yr-one, the iOS form, would need an
+  # ELF `ld -r` that hides each engine's names and a way to end one game's exit handlers inside one image (glibc has no
+  # __cxa_finalize_ranges).
+  message(FATAL_ERROR "RA2_NATIVE_ONE_EXECUTABLE (ra2yr-one) is not built on Linux: use the engines (ra2yr-native)")
+endif()
 
 # The Red Alert 2 game's pieces (ra2/ra2.cmake).
 set(ra2_engine_ra2_objects $<TARGET_OBJECTS:rb_units_objs> $<TARGET_OBJECTS:rb_data_objs> $<TARGET_OBJECTS:rb_glue_objs>)
@@ -17,6 +23,55 @@ set(ra2_engine_ra2_closure "${RB_GEN}/link_closure.c")
 set(ra2_engine_ra2_alias_list "${RB_GEN}/alias_list.txt")
 
 set(ra2_engine_link_options "LINKER:-exported_symbol,_ra2_engine_main")
+if(ra2_yr_linux)
+  # x86_64 Linux (lane L8): the engines are shared objects exporting only ra2_engine_main (a version script: every
+  # other name is local to its engine, so neither engine's names bind to the other's or to the host's); --no-undefined
+  # puts a name the link closure missed at the link, not at the dlopen. Their objects are position independent (the
+  # same objects link ra2-native and yr-native, where that costs nothing).
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/engine_exports.map" "{\n  global: ra2_engine_main;\n  local: *;\n};\n")
+  set(ra2_engine_link_options "LINKER:--version-script=${CMAKE_CURRENT_BINARY_DIR}/engine_exports.map" "LINKER:--no-undefined")
+  set_property(TARGET ra2_port rb_units_objs rb_data_objs rb_glue_objs yr_units_objs yr_data_obj
+               PROPERTY POSITION_INDEPENDENT_CODE ON)
+endif()
+
+# The thin host's launcher (lane P106, issue #9): the screen before either game, in each thin host
+# (ra2yr-native, RA2.exe, ra2yr-one); it reads the game folder with the setup's checks (game_files.hpp,
+# ra2port/game_builds.hpp).
+# Round 2 (the themed launcher): its fonts and stb_truetype.h are vendored in vendor/launcher-assets (round 3, the
+# user's decision: in Git, so a fresh clone builds), each file's upstream URL and SHA-256 in its PIN, checked here and by
+# tools/check_tree.py; tools/fetch_launcher_assets.sh re-pins or verifies them. RA2_LAUNCHER_ASSETS may name another
+# folder with the same files. The fonts are built into the thin host (launcher_fonts.c, #embed).
+set(RA2_LAUNCHER_ASSETS "" CACHE PATH "Folder with the launcher's fonts and stb_truetype.h (default vendor/launcher-assets)")
+set(ra2_launcher_assets "${RA2_LAUNCHER_ASSETS}")
+if(NOT ra2_launcher_assets)
+  set(ra2_launcher_assets "${CMAKE_CURRENT_SOURCE_DIR}/vendor/launcher-assets")
+endif()
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/vendor/launcher-assets/PIN" ra2_launcher_asset_lines REGEX "^sha256 ")
+foreach(line IN LISTS ra2_launcher_asset_lines)
+  string(REGEX MATCHALL "[^ ]+" fields "${line}")
+  list(GET fields 1 asset_sha)
+  list(GET fields 2 asset_name)
+  set(asset "${ra2_launcher_assets}/${asset_name}")
+  if(NOT EXISTS "${asset}")
+    message(FATAL_ERROR "The launcher's ${asset_name} is not in ${ra2_launcher_assets} (vendor/launcher-assets/PIN)")
+  endif()
+  file(SHA256 "${asset}" got)
+  if(NOT got STREQUAL asset_sha)
+    message(FATAL_ERROR "${asset} is not the pinned file (SHA-256 ${got}, expected ${asset_sha}; vendor/launcher-assets/PIN)")
+  endif()
+endforeach()
+set(ra2_launcher_sources "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/launcher.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/launcher_text.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/launcher_art.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/launcher_fonts.c")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/launcher_fonts.c" PROPERTIES
+  COMPILE_OPTIONS "--embed-dir=${ra2_launcher_assets}"
+  OBJECT_DEPENDS "${ra2_launcher_assets}/Oxanium-Bold.ttf;${ra2_launcher_assets}/Oxanium-SemiBold.ttf;${ra2_launcher_assets}/IBMPlexSans-Regular.ttf;${ra2_launcher_assets}/IBMPlexMono-Regular.ttf")
+function(ra2_thin_host_launcher target)
+  target_sources(${target} PRIVATE ${ra2_launcher_sources})
+  target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/include" "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl")
+  # stb_truetype.h for launcher_text.cpp alone (a -isystem folder holding nothing else of ours).
+  target_include_directories(${target} SYSTEM PRIVATE "${ra2_launcher_assets}")
+endfunction()
 
 # Each game's SDL host compiled as an engine (main.cpp's main becomes ra2_engine_main). The Apple
 # host services (host_apple.mm) are compiled once, outside the engines (lane Y9): ra2yr-one links
@@ -37,6 +92,9 @@ target_link_libraries(yr_engine_host_objs PRIVATE SDL3::SDL3 ra2_port)
 target_compile_definitions(yr_engine_host_objs PRIVATE RA2_NATIVE_GAME=1 RA2_NATIVE_YR=1 RA2_NATIVE_ENGINE=1)
 if(RA2_YR_EXTENSION)
   target_compile_definitions(yr_engine_host_objs PRIVATE ${RA2_EXT_DEFINITIONS})
+endif()
+if(ra2_yr_linux)
+  set_property(TARGET ra2_engine_host_objs yr_engine_host_objs PROPERTY POSITION_INDEPENDENT_CODE ON)   # lane L8: above
 endif()
 
 if(WIN32)
@@ -74,6 +132,7 @@ if(WIN32)
       add_executable(${host} "${CMAKE_CURRENT_SOURCE_DIR}/yr/combined/one_game.cpp")
     endif()
     target_link_libraries(${host} PRIVATE SDL3::SDL3)
+    ra2_thin_host_launcher(${host})
     target_link_options(${host} PRIVATE "LINKER:--stack,8388608")   # the games run on its main thread
     add_dependencies(${host} ra2-engine yr-engine)
   endforeach()
@@ -99,15 +158,20 @@ if(WIN32)
   return()
 endif()
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")   # bundles: the Mac's (iOS loads no bundle)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")   # bundles: the Mac's (iOS loads no bundle); shared objects on Linux (lane L8)
 # Red Alert 2: ra2-native's objects (weakened and their initialisers deferred by its PRE_LINK: built after it).
 add_library(ra2-engine MODULE $<TARGET_OBJECTS:ra2_engine_host_objs> ${ra2_engine_hostos} ${ra2_engine_ra2_objects}
             "${ra2_engine_ra2_closure}")
 set_source_files_properties("${ra2_engine_ra2_closure}" PROPERTIES COMPILE_OPTIONS "-O1")
 target_link_libraries(ra2-engine PRIVATE SDL3::SDL3 ra2_port ${ra2_host_frameworks})
 target_compile_definitions(ra2-engine PRIVATE RA2_NATIVE_GAME=1)
+if(ra2_yr_linux)
+  target_link_options(ra2-engine PRIVATE ${ra2_engine_link_options})
+  ra2_yr_linux_link(ra2-engine "${ra2_engine_ra2_alias_list}")   # yr/yr.cmake: lld, select-any, the --defsym aliases
+else()
 target_link_options(ra2-engine PRIVATE ${ra2_engine_link_options} "LINKER:-alias_list,${ra2_engine_ra2_alias_list}")
 set_property(TARGET ra2-engine APPEND PROPERTY LINK_DEPENDS "${ra2_engine_ra2_alias_list}")
+endif()
 set_target_properties(ra2-engine PROPERTIES PREFIX "" SUFFIX ".so")
 add_dependencies(ra2-engine ra2-native)
 
@@ -116,16 +180,33 @@ add_library(yr-engine MODULE $<TARGET_OBJECTS:yr_engine_host_objs> ${ra2_engine_
             $<TARGET_OBJECTS:yr_data_obj> "${RA2_NATIVE_YR_GEN}/link_closure.c")
 target_link_libraries(yr-engine PRIVATE SDL3::SDL3 ra2_port ${ra2_host_frameworks})
 target_compile_definitions(yr-engine PRIVATE RA2_NATIVE_GAME=1 RA2_NATIVE_YR=1)
+if(ra2_yr_linux)
+  target_link_options(yr-engine PRIVATE ${ra2_engine_link_options})
+  ra2_yr_linux_link(yr-engine "${RA2_NATIVE_YR_GEN}/alias_list.txt")
+else()
 target_link_options(yr-engine PRIVATE ${ra2_engine_link_options} "LINKER:-alias_list,${RA2_NATIVE_YR_GEN}/alias_list.txt")
 set_property(TARGET yr-engine APPEND PROPERTY LINK_DEPENDS "${RA2_NATIVE_YR_GEN}/alias_list.txt")
+endif()
 set_target_properties(yr-engine PROPERTIES PREFIX "" SUFFIX ".so")
 add_dependencies(yr-engine yr-native)
 
 # The thin host: the process, SDL, the window and the swap; the engines beside it.
 add_executable(ra2yr-native "${CMAKE_CURRENT_SOURCE_DIR}/yr/combined/one_game.cpp")
 target_link_libraries(ra2yr-native PRIVATE SDL3::SDL3)
+ra2_thin_host_launcher(ra2yr-native)
+if(ra2_yr_linux)
+  target_link_libraries(ra2yr-native PRIVATE ${CMAKE_DL_LIBS})   # dlopen, dlinfo (libc itself since glibc 2.34)
+endif()
 add_dependencies(ra2yr-native ra2-engine yr-engine)
 
+# ctest one-game-launcher (lane P106, issue #9): the launcher before either game (yr/tests/launcher.py): shown as the
+# app, Yuri's Revenge greyed without its files, "start directly next time" skipping it, --game and test runs skipping
+# it, the folder chosen and refused; with the installed game, Red Alert 2 started from it on its window. Needs no game
+# for the other cases.
+add_test(NAME one-game-launcher COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tests/launcher.py"
+         --binary $<TARGET_FILE:ra2yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
+         --game-exe "${RA2_NATIVE_CENSUS_GAME_EXE}" --work "${CMAKE_CURRENT_BINARY_DIR}/one-game-launcher")
+set_tests_properties(one-game-launcher PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # ctest one-game-toggle (lane Y5): start -> the RA2 main menu -> toggle -> the YR main menu (no
 # start-up movie) -> toggle -> the RA2 main menu, then a skirmish started in each game after a
 # swap; the selection kept in the settings; no game process left (yr/tests/one_game_toggle.py).
@@ -227,6 +308,7 @@ if(RA2_NATIVE_ONE_EXECUTABLE)
   set_source_files_properties(${ra2_one_engine_objects} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
   add_executable(ra2yr-one "${CMAKE_CURRENT_SOURCE_DIR}/yr/combined/one_game.cpp" ${ra2_engine_hostos} ${ra2_one_engine_objects})
   target_compile_definitions(ra2yr-one PRIVATE RA2_NATIVE_ONE_EXECUTABLE=1)
+  ra2_thin_host_launcher(ra2yr-one)
   target_link_libraries(ra2yr-one PRIVATE SDL3::SDL3 ${ra2_host_frameworks})
   if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # The iOS app (build-ios.command, the default since lane Y9): it replaces the Red Alert 2 app,
@@ -235,6 +317,11 @@ if(RA2_NATIVE_ONE_EXECUTABLE)
     # The bundle id is the old app's (io.github.ra2native.RA2) unless RA2_ONE_BUNDLE_ID names another.
     set(RA2_ONE_BUNDLE_ID "io.github.ra2native.RA2" CACHE STRING "Bundle id of the iOS combined app (RA2YR.app)")
     ra2_ios_app(ra2yr-one RA2YR "${RA2_ONE_BUNDLE_ID}" "RA2")   # home-screen name RA2 (lane P98)
+    # The launcher fonts' licences beside SDL3's (lane P106): the fonts are built into the executable.
+    foreach(licence Oxanium-OFL.txt IBMPlex-OFL.txt)
+      target_sources(ra2yr-one PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/vendor/launcher-assets/${licence}")
+      set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/vendor/launcher-assets/${licence}" PROPERTIES MACOSX_PACKAGE_LOCATION "licenses")
+    endforeach()
   endif()
 endif()
 # The iOS combined app in the "RA2 Duo Validation" Simulator (label one-ios, opt in: RA2_ONE_IOS_SIM=ON in the Mac

@@ -110,7 +110,7 @@ def launch(a, name, args, scripts, seconds, env_extra=None, import_dir=True):
         paths.append(p)
     child = dict(RA2_NATIVE_LOG_STDERR='1', RA2_NATIVE_NO_CRASH_DIALOG='1', RA2_NATIVE_NO_RELAUNCH='1',
                  RA2_NATIVE_MOVIE_SKIP='1', RA2_NATIVE_DIALOG_LOG='1', RA2_NATIVE_MSG_LOG='0',
-                 RA2_NATIVE_IGNORE_FOCUS='1')
+                 RA2_NATIVE_IGNORE_FOCUS='1', RA2_NATIVE_LAUNCHER='0')   # (no launcher, lane P106)
     if a.enhancements:
         child['RA2_NATIVE_ENHANCEMENTS'] = a.enhancements
     if import_dir:

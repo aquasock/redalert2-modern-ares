@@ -91,9 +91,12 @@ run time as it reads `game.exe`.
 - `vendor/libarchive`: **libarchive** 3.8.11 (libarchive/libarchive), the library's C sources (`libarchive/*.c`,
   `*.h`) and `COPYING` from the release `libarchive-3.8.11.tar.xz` (SHA-256 in `PIN`), unchanged; no tests,
   tools or docs. BSD-2-Clause (a few files also UC Regents 3-clause, public domain, or CC0/OpenSSL/Apache-2.0, as
-  `COPYING` lists): GPL-compatible. Built on the Mac and iOS into the app's host code (CMakeLists.txt) with the
-  port's `platform/sdl/libarchive/config.h` (zlib only); mod import reads `.rar` (RAR4 and RAR5) with it
-  (`platform/sdl/mod_import.cpp`). The release signature was not checked (its key was not at hand).
+  `COPYING` lists): GPL-compatible. Only the reading part is built, on the Mac and iOS into the app's host code
+  (CMakeLists.txt `ra2_libarchive_sources`: the read core and the RAR, RAR5 and zip readers; no writer, disk
+  writer or external-program filter) with the port's `platform/sdl/libarchive/config.h` (zlib only); mod import
+  reads `.rar` (RAR4 and RAR5) with it (`platform/sdl/mod_import.cpp`). `tools/update_libarchive_vendor.sh`
+  re-vendors it and writes `PIN` from the release tarball. The release signature was not checked (its key was
+  not at hand).
 
 ## Linked libraries
 
@@ -108,13 +111,36 @@ statically and carries its licence (`ra2/ra2.cmake`, `yr/combined.cmake`; `packa
 it); the Windows folder carries `SDL3.dll` and its licence. The LLVM exception asks no notice for the runtime in
 binary form; the release's Windows zip carries llvm-mingw's `LICENSE.TXT` anyway. Neither library is copied into Git.
 
+## Vendored launcher assets: `vendor/launcher-assets` (lane P106)
+
+The combined app's launcher (`platform/sdl/launcher.cpp`) draws its text with these, vendored unchanged in
+`vendor/launcher-assets` (the user's decision: in Git, so a clone builds with no extra step). Its `PIN` lists each
+file's upstream URL at a pinned commit and its SHA-256 (checked by `tools/check_tree.py` and `yr/combined.cmake`);
+`tools/fetch_launcher_assets.sh` downloads them again to re-pin, or with `--verify` compares them with upstream.
+
+| Asset | Upstream | Licence | Use |
+| --- | --- | --- | --- |
+| Oxanium Bold and SemiBold (`Oxanium-Bold.ttf`, `Oxanium-SemiBold.ttf`) | github.com/sevmeyer/oxanium, commit a8f39e0, `fonts/ttf` | SIL Open Font License 1.1 (`vendor/launcher-assets/Oxanium-OFL.txt`, upstream `OFL.txt`) | the launcher's display text |
+| IBM Plex Sans Regular and IBM Plex Mono Regular | github.com/IBM/plex, commit ba3013d, `packages/plex-sans` and `packages/plex-mono` | SIL Open Font License 1.1, Reserved Font Name "Plex" (`vendor/launcher-assets/IBMPlex-OFL.txt`, upstream `LICENSE.txt`) | the launcher's other text and the game folder's path |
+| stb_truetype.h 1.28 | github.com/nothings/stb, commit 2186693 | public domain (Unlicense), or MIT: its own end notice; used under the public-domain alternative | rasterising the fonts (compiled into `platform/sdl/launcher_text.cpp`) |
+
+The four font files are built, unmodified (no subsetting or renaming), into the combined app's executable
+(`platform/sdl/launcher_fonts.c`, C23 `#embed`); the OFL allows bundling them with software, and every app carries
+both licence texts in its `licenses` folder (`packaging/notices.sh`; the iOS bundle's at build time,
+`packaging/audit_ios_bundle.py` requires them for `RA2YR.app`). The fonts are not sold on their own.
+
+The launcher's backdrop is the game's own shell picture (`MNSCRNL.SHP` with `SHELL.PAL`), read at run time from the
+player's `ra2.mix` (`platform/sdl/launcher_art.cpp`, with the game's public MIX key from
+`vendor/ra2-rebuild/src/_pk.cpp` and the port's Blowfish engine, `port/include/ra2port/blowfish_engine.hpp`): nothing
+of it is in Git or in any app.
+
 ## Release artifacts
 
 `packaging/make_release.sh` (lane P98) builds the binary release into `dist/`: the Mac app (zip), the Windows
 folder (zip) and an unsigned iOS .ipa. Each carries, in a `licenses` folder (Mac: `RA2.app/Contents/Resources/
 licenses`; iOS: `RA2YR.app/licenses`; Windows: `RA2/licenses`), written by `packaging/notices.sh`: this repository's
 `LICENSE` (GPL-3.0), `vendor/ra2-rebuild/LICENSE.md`, `vendor/ra2-decomp/COPYING.md` and `LICENSE`,
-`vendor/tibsun/LICENSE.md`, SDL3's licence, this file, a `SOURCE.txt` naming the exact commits (this repository's,
+`vendor/tibsun/LICENSE.md`, the launcher fonts' OFL texts, SDL3's licence, this file, a `SOURCE.txt` naming the exact commits (this repository's,
 and the vendored trees' from their `PIN` files) and the release `README.txt` (packaging/release/README.txt).
 
 ## Build-time only

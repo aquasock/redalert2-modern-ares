@@ -2241,6 +2241,18 @@
    "old": "\tAllowHiResModes = ConfigINI.Get_Bool(\"Video\", \"AllowHiResModes\", AllowHiResModes);\n",
    "new": "\tAllowHiResModes = ConfigINI.Get_Bool(\"Video\", \"AllowHiResModes\", AllowHiResModes);\n\tAllowHiResModes = true;   /* native (P100): every mode the port lists, for the session */\n",
    "why": "Native addition (lane P100, codex1's real-PC check of 0.1.1, 2026-12-03; not original behaviour): the Options dialog's Set Game Resolution lists modes wider than 1024 or taller than 768 only with [Video] AllowHiResModes (Main_Options_Dialog_Proc's mode list, as the original). On Windows (and the Mac with widescreen off) the port's driver offers 12 modes (lane P99: the usual 16:9 and 16:10 ones) but only 640x480, 800x600 and 1024x768 reached the list unless the player's INI set the key. Set for the session after the settings are read, on every platform; Save_Settings never writes the key, so the player's INI is untouched."
+  },
+  {
+   "file": "src/mapgen.cpp",
+   "old": "/*\n** RA2: the vegetation ranges are read through pointers that nothing ever sets, so RA2 reads\n** through a null pointer here (RA2 bug, kept).\n*/\nstatic int * _vegetation_min;\nstatic int * _vegetation_max;\n",
+   "new": "",
+   "why": "The rebuild models two fields of RandomMapGen as separate static pointers. Neither is initialized, so opening Create Random Map in Skirmish dereferences null."
+  },
+  {
+   "file": "src/mapgen.cpp",
+   "old": "\tint minimum = _vegetation_min[map_type];\n\tint maximum = _vegetation_max[map_type];",
+   "new": "\tTypeList<int> const & minimums = RandomMapGen.RMGVegetationMinimums;\n\tTypeList<int> const & maximums = RandomMapGen.RMGVegetationMaximums;\n\tint minimum = map_type < minimums.Count() ? minimums[map_type] : 60;\n\tint maximum = map_type < maximums.Count() ? maximums[map_type] : 100;",
+   "why": "In game.exe, Randomize_For_Map_Type reads 0xA6FFF0 and 0xA7000C. These are RandomMapGen (0xA6FD68) + 0x288 and + 0x2A4, the vector pointers of the lists Read_RMG_INI fills at +0x284 and +0x2A0. Use the stock RMG.INI values for missing entries and keep the original clamps and random draw."
   }
  ]
 }

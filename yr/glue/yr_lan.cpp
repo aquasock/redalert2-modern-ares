@@ -43,6 +43,10 @@ void load_original_cheats()
 typedef void (*Initialiser)(void);
 #if defined(__MINGW32__)
 __attribute__((section(".yrini$m"), used)) Initialiser load_original_cheats_entry = load_original_cheats;
+#elif defined(__linux__)
+// The x86_64 Linux build (lane L8): the units' renamed .init_array (yr_init_func: plain data with
+// SHF_GNU_RETAIN, defer_initializers.py), so the same flags here: retain. no_sanitize("address") as below.
+__attribute__((section("yr_init_func"), used, retain, no_sanitize("address"))) Initialiser load_original_cheats_entry = load_original_cheats;
 #else
 // no_sanitize("address") (lane P35): an AddressSanitizer build pads an instrumented global with a redzone, which would
 // put zero "pointers" into the section that ra2_native_original_records walks.

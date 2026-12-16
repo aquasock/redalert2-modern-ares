@@ -9,6 +9,8 @@
 #   ./build.sh windows                Red Alert 2 for Windows (x86_64):          build/windows/RA2Native.exe
 #   ./build.sh yr-windows             Yuri's Revenge for Windows (x86_64):       build/windows/YRNative.exe
 #   ./build.sh windows-one            both games for Windows:                    build/windows-one/RA2/RA2.exe
+#   ./build.sh linux                  Red Alert 2 for Linux (x86_64):            build/linux/ra2-native
+#   ./build.sh linux-one              both games for Linux (x86_64):             build/linux-one/ra2yr-native
 #   ./build.sh all                    mac, mac-one, ios simulator, windows, yr-windows and windows-one in turn
 #
 # Each configures its own build folder (Release), builds the game, packages it and prints the result's path.
@@ -26,6 +28,10 @@
 # RA2_LLVM_MINGW=<folder>, or extracted under toolchains/; the SDL 3.4.2 source: RA2_SDL_SOURCE=<folder>,
 # or toolchains/SDL3-3.4.2.tar.gz (SHA-256 checked) or an extracted toolchains/SDL3-3.4.2/ (the Mac builds: RA2_MAC_MIN,
 # default 13.0, the minimum macOS; RA2_MAC_SDL=system for Homebrew's SDL3 instead, brew install sdl3).
+#
+# The Linux target (lane L1) builds on x86_64 Linux: clang, lld, CMake 3.24+, Ninja, Python 3 and the distribution's
+# SDL3 (with its CMake package) installed, and llvm-mingw's Linux release (llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64)
+# extracted as above for its Win32 headers.
 set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
 cd "$root"
@@ -37,6 +43,14 @@ die() { echo "build.sh: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 not found: $2"; }
 
 windows_host() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac; return 1; }
+
+# The Linux target's compiler and linker: the plain names where they exist (the clang and lld
+# metapackages put them on PATH), else the versioned packages a distribution installs (Ubuntu 26.04
+# carries clang-21 and lld-21, and /usr/bin/clang only with the metapackage). Clang's MS mode is what
+# the units' VC6 dialect needs, so a gcc-only machine cannot build them whatever this picks.
+pick_cc() { for c in clang++ clang++-21 clang++-20 clang++-19; do command -v "$c" >/dev/null 2>&1 && { echo "$c"; return; }; done; echo clang++; }
+pick_cxx_as_c() { local c=${1/clang++/clang}; command -v "$c" >/dev/null 2>&1 && echo "$c" || echo clang; }
+pick_ld() { for l in ld.lld ld.lld-21 ld.lld-20 ld.lld-19; do command -v "$l" >/dev/null 2>&1 && { echo "$l"; return; }; done; echo ld.lld; }
 
 # A folder as the native tools read it: C:/... under Git Bash or MSYS2 (pwd -W), else as it is.
 native_dir() { (cd "$1" && if windows_host; then pwd -W; else pwd; fi); }
@@ -58,6 +72,7 @@ common_checks() {   # [windows]: the Windows targets, which also build on a Wind
 llvm_mingw() {
   local d="${RA2_LLVM_MINGW:-}" release="$LLVM_MINGW_RELEASE"
   windows_host && release=llvm-mingw-20261020-ucrt-x86_64
+  [[ "$(uname -s)" == Linux ]] && release=llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64
   if [[ -z "$d" ]]; then
     d=$(ls -d toolchains/llvm-mingw-*/"$release" toolchains/"$release" 2>/dev/null | head -1 || true)
   fi
@@ -92,6 +107,11 @@ mac_sdl_options() {
   fi
 }
 
+# The combined app's launcher assets (lane P106: fonts and stb_truetype.h) are vendored (vendor/launcher-assets);
+# RA2_LAUNCHER_ASSETS may name another folder with the same pinned files (yr/combined.cmake checks them).
+launcher_opts=()
+if [[ -n "${RA2_LAUNCHER_ASSETS:-}" ]]; then launcher_opts=(-DRA2_LAUNCHER_ASSETS="$(native_dir "$RA2_LAUNCHER_ASSETS")"); fi
+
 build_mac() {
   common_checks
   local sdl_opts; mac_sdl_options
@@ -111,7 +131,7 @@ build_mac_one() {
   local mingw; mingw=$(llvm_mingw)
   local b="${RA2_BUILD_DIR:-build/mac}"
   RA2_LLVM_MINGW="$mingw" cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DRA2_NATIVE_YR=ON \
-        -DRA2_NATIVE_COMBINED=ON "${sdl_opts[@]}" "$@"
+        -DRA2_NATIVE_COMBINED=ON "${sdl_opts[@]}" ${launcher_opts[@]+"${launcher_opts[@]}"} "$@"
   RA2_LLVM_MINGW="$mingw" cmake --build "$b" --target ra2yr-native ra2-engine yr-engine
   sh packaging/make_app.sh --one-game "$b/ra2yr-native" "$b"
   echo "Built: $b/RA2YR.app"
@@ -140,7 +160,8 @@ build_ios() {
   [[ $one == 1 ]] && game_opts=(-DRA2_NATIVE_YR=ON -DRA2_NATIVE_COMBINED=ON -DRA2_NATIVE_ONE_EXECUTABLE=ON)
   RA2_LLVM_MINGW="$mingw" cmake -S . -B "$b" -G Ninja -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" \
         -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="${RA2_IOS_MIN:-17.0}" -DRA2_SDL_SOURCE="$sdl" \
-        -DCMAKE_C_FLAGS="$opt" -DCMAKE_CXX_FLAGS="$opt" -DCMAKE_OBJCXX_FLAGS="$opt" ${game_opts[@]+"${game_opts[@]}"} "$@"
+        -DCMAKE_C_FLAGS="$opt" -DCMAKE_CXX_FLAGS="$opt" -DCMAKE_OBJCXX_FLAGS="$opt" ${game_opts[@]+"${game_opts[@]}"} \
+        ${launcher_opts[@]+"${launcher_opts[@]}"} "$@"
   local target=ra2-native exe=RA2 bundle_id=io.github.ra2native.RA2Single
   if [[ $one == 1 ]]; then
     target=ra2yr-one exe=RA2YR
@@ -173,7 +194,7 @@ windows_configure() {   # <build folder> <mingw> [CMake options]
     PATH="$(cd "$mingw/bin" && pwd):$PATH"; export PATH
   fi
   RA2_LLVM_MINGW="$mingw" cmake -S . -B "$b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$(native_dir "$root/cmake")/llvm-mingw-x86_64.cmake" \
-        -DRA2_LLVM_MINGW="$mingw" -DRA2_SDL_SOURCE="$sdl" "$@"
+        -DRA2_LLVM_MINGW="$mingw" -DRA2_SDL_SOURCE="$sdl" ${launcher_opts[@]+"${launcher_opts[@]}"} "$@"
 }
 
 build_windows() {
@@ -210,6 +231,50 @@ build_windows_one() {
   echo "Built: $pkg (RA2.exe, ra2-engine.dll, yr-engine.dll, SDL3.dll, licenses/: copy the folder to the Windows PC)"
 }
 
+# The x86_64 Linux build (lane L1; cmake/linux.cmake): clang with lld, the installed SDL3, the console executable
+# ra2-native (no package yet).
+build_linux() {
+  [[ "$(uname -s)" == Linux ]] || die "the linux target builds on Linux"
+  need cmake "install CMake 3.24 or later"
+  need ninja "install Ninja and put it on PATH"
+  need python3 "install Python 3"
+  need "$(pick_cc)" "install clang with libc++ (sudo apt install clang libc++-dev libc++abi-dev)"
+  need "$(pick_ld)" "install lld (sudo apt install lld)"
+  local mingw; mingw=$(llvm_mingw)
+  local b="${RA2_BUILD_DIR:-build/linux}"
+  local cxx c; cxx=$(pick_cc); c=$(pick_cxx_as_c "$cxx")
+  # -stdlib=libc++ belongs on the command line, not only in the top-level CMakeLists: CMake's own
+  # compiler check runs inside project(), before that file's add_compile_options, so a machine with
+  # libc++ but no libstdc++ headers (a clang-only install, which is what docs/PLAYING.md's Linux
+  # instructions produce) fails at "cannot find -lstdc++" before the build starts.
+  RA2_LLVM_MINGW="$mingw" cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DRA2_LLVM_MINGW="$mingw" \
+        -DCMAKE_C_COMPILER="$c" -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_ASM_COMPILER="$c" \
+        -DCMAKE_CXX_FLAGS="-stdlib=libc++" -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fuse-ld=lld" "$@"
+  RA2_LLVM_MINGW="$mingw" cmake --build "$b" --target ra2-native
+  echo "Built: $b/ra2-native"
+}
+
+# Both games for Linux (lane L8; yr/combined.cmake): the thin host ra2yr-native with the engines ra2-engine.so and
+# yr-engine.so beside it (no package yet).
+build_linux_one() {
+  [[ "$(uname -s)" == Linux ]] || die "the linux-one target builds on Linux"
+  need cmake "install CMake 3.24 or later"
+  need ninja "install Ninja and put it on PATH"
+  need python3 "install Python 3"
+  need "$(pick_cc)" "install clang with libc++ (sudo apt install clang libc++-dev libc++abi-dev)"
+  need "$(pick_ld)" "install lld (sudo apt install lld)"
+  local mingw; mingw=$(llvm_mingw)
+  local b="${RA2_BUILD_DIR:-build/linux-one}"
+  local cxx c; cxx=$(pick_cc); c=$(pick_cxx_as_c "$cxx")
+  # The same compilers and libc++ flags as build_linux (see there).
+  RA2_LLVM_MINGW="$mingw" cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DRA2_LLVM_MINGW="$mingw" \
+        -DCMAKE_C_COMPILER="$c" -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_ASM_COMPILER="$c" \
+        -DCMAKE_CXX_FLAGS="-stdlib=libc++" -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fuse-ld=lld" \
+        -DRA2_NATIVE_YR=ON -DRA2_NATIVE_COMBINED=ON "$@"
+  RA2_LLVM_MINGW="$mingw" cmake --build "$b" --target ra2yr-native ra2-engine yr-engine
+  echo "Built: $b/ra2yr-native (ra2-engine.so, yr-engine.so beside it)"
+}
+
 what="${1:-}"
 if [[ $# -gt 0 ]]; then shift; fi
 case "$what" in
@@ -218,7 +283,9 @@ case "$what" in
   windows) build_windows "$@" ;;
   yr-windows) build_yr_windows "$@" ;;
   windows-one) build_windows_one "$@" ;;
+  linux) build_linux "$@" ;;
+  linux-one) build_linux_one "$@" ;;
   all) build_mac; build_mac_one; build_ios simulator; build_windows; build_yr_windows; build_windows_one ;;
   ios) build_ios "$@" ;;
-  *) sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64 ;;
+  *) sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64 ;;
 esac

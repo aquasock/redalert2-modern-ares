@@ -41,6 +41,7 @@ struct Window : HandleObject {
     std::vector<Item> items;
     int cursel = -1, top = 0, item_height = 16, pos = 0, range_min = 0, range_max = 100;
     bool visible = false, enabled = true;
+    bool destroying = false;          // between DestroyWindow's entry and its removal (no paint, no invalidate)
     std::string cls, title;
     void *host_window = nullptr;
     // Dialogs built from a template: the controls in template order, the
@@ -101,7 +102,7 @@ POINT screen_origin(HWND h)
 void invalidate(HWND h)
 {
     Window *w = win(h);
-    if (!w) return;
+    if (!w || w->destroying) return;
     if (w->is_dialog || w->parent) w->dirty = true;
     for (HWND c : w->children) invalidate(c);
 }
@@ -248,13 +249,20 @@ HWND CreateWindowExA(DWORD exstyle, const char *cls, const char *title, DWORD st
     return hwnd;
 }
 
+BOOL UpdateWindow(HWND hwnd);   // defined below; a closed window's exposure is painted with it
+
 BOOL DestroyWindow(HWND hwnd)
 {
     Window *w = win(hwnd);
     if (!w) return 0;
+    // No paint and no invalidation from here until the handle is gone: a destroying window's
+    // invalidate() would mark it for WM_PAINT it can no longer survive, and a dialog destroys its
+    // children inside its own DestroyWindow.
+    w->destroying = true;
     if (w->proc) w->proc(hwnd, 0x0002, 0, 0);   // WM_DESTROY
     w = win(hwnd);
     if (!w) return 1;
+    w->destroying = true;
     // Children after their parent's WM_DESTROY, then WM_NCDESTROY (the
     // owner-draw subclass restores its tables there).
     std::vector<HWND> children = w->children;
@@ -267,6 +275,7 @@ BOOL DestroyWindow(HWND hwnd)
             if (parent->children[i] == hwnd) { parent->children.erase(parent->children.begin() + (long)i); break; }
     }
     bool uncovers = false;
+    HWND top = nullptr;   // a closed child control's dialog ancestor, repainted at once (below)
     for (size_t i = 0; i < dialog_windows.size(); ++i)
         if (dialog_windows[i] == hwnd) { uncovers = w->visible; dialog_windows.erase(dialog_windows.begin() + (long)i); break; }
     // Windows invalidates what a closed window uncovers: the dialogs below a
@@ -279,11 +288,50 @@ BOOL DestroyWindow(HWND hwnd)
             if (o && o->visible && o->rect.left < w->rect.right && w->rect.left < o->rect.right
                 && o->rect.top < w->rect.bottom && w->rect.top < o->rect.bottom) invalidate(d);
         }
+    } else if (w->visible && w->parent) {
+        // The same for a control: a combo box's dropped list is a child window drawn over its
+        // siblings, and Windows invalidates what its close exposes. Without that the dialog never
+        // paints its backdrop again under the list, and every control that repaints there draws its
+        // text over the list's rows: Yuri's Revenge's Options > Keyboard left the dropped Category
+        // rows and their red selection bar inside the Description box, with the new description
+        // text painted on top of them (the owner's report, 2026-12-12). The nearest dialog ancestor
+        // is invalidated, and invalidate() takes its controls with it, so the backdrop goes back
+        // first and each control repaints over it. This branch alone repaints synchronously (below):
+        // a closed dialog must stay invalidate-only, since the game's own mode-change redraw follows
+        // and an immediate paint would clear the dirty bits before the new mode is up.
+        top = w->parent;
+        while (Window *p = win(top)) {
+            if (p->is_dialog) break;
+            top = p->parent;
+        }
     }
     if (capture_hwnd == hwnd) capture_hwnd = nullptr;
     if (focus_hwnd == hwnd) focus_hwnd = main_hwnd;
     if (hwnd == main_hwnd) main_hwnd = nullptr;
+    // handle_close frees the Window: keep what the paint log names before it goes.
+    std::string closed_cls;
+    int closed_id = 0;
+    if (top) { closed_cls = w->cls; closed_id = w->id; }
     handle_close(hwnd);
+    // A closed child control's exposure is painted after the handle is gone, and at once. The
+    // game's own close path invalidates and validates windows in the same breath, and a dialog only
+    // made dirty here would have that bit cleared again before the next PeekMessage handed it out,
+    // so the backdrop under the closed list would still never be repainted; UpdateWindow sends
+    // WM_PAINT synchronously, ahead of anything the caller does next.
+    if (top) {
+        // Not while the dialog itself is coming down (it destroys its controls inside its own
+        // DestroyWindow), and not from inside the repaint this same code asked for.
+        static bool repainting = false;
+        Window *t = win(top);
+        if (t && !t->destroying && !repainting) {
+            if (getenv("RA2_NATIVE_PAINT_LOG"))
+                fprintf(stderr, "destroy %p %s id %d: repaint %p\n", (void *)hwnd, closed_cls.c_str(), closed_id, (void *)top);
+            invalidate(top);
+            repainting = true;
+            UpdateWindow(top);
+            repainting = false;
+        }
+    }
     return 1;
 }
 
@@ -879,20 +927,24 @@ static bool paint_message(MSG *msg, UINT first, UINT last, bool remove)
 {
     // No queued message: a dialog or control that needs painting gets WM_PAINT
     // (Windows generates it the same way, after the queue).
+    // RA2_NATIVE_PAINT_LOG=1 (diagnostics): each WM_PAINT this generates, with the window it
+    // goes to, so a stale picture can be traced to the window that was never asked to repaint.
+    static const bool paint_log = getenv("RA2_NATIVE_PAINT_LOG") != nullptr;
     if (!first || (first <= 0x000F && last >= 0x000F)) {
         for (HWND d : dialog_windows) {
             Window *w = win(d);
-            if (!w || !w->visible) continue;
+            if (!w || !w->visible || w->destroying) continue;
             std::vector<HWND> all = w->children;
             all.insert(all.begin(), d);
             for (HWND h : all) {
                 Window *c = win(h);
-                if (c && c->dirty && c->visible) {
+                if (c && c->dirty && c->visible && !c->destroying) {
                     // A peek without PM_REMOVE leaves it pending (Windows keeps
                     // WM_PAINT until the window validates): the menus' message
                     // loop peeks first, which lost the dialogs' own WM_PAINT and
                     // with it the owner-draw paint and slide-in (Scout1121).
                     if (remove) c->dirty = false;
+                    if (paint_log) fprintf(stderr, "paint %p %s id %d\n", (void *)h, c->cls.c_str(), (int)c->id);
                     *msg = {h, 0x000F, 0, 0, now_ms(), cursor};
                     return true;
                 }

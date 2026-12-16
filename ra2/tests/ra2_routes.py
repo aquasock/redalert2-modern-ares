@@ -8,6 +8,7 @@ Modelled on yr/tests/yr_skirmish_smoke.py and tests/exit_route.py.
   skirmish  main menu -> Single Player -> Skirmish -> Start Game (the setup's defaults) -> about 75 s
             of the game. Checks: the time limit ends the run; the game loop ran (frame milestone,
             at least 3,000 frames at the native frame floor's 62 a second).
+  randmap   Open Create Random Map in Skirmish, preview and accept the map, then start a game.
   soak      the same start, then 420 s of an idle player: the computer wins, Do_Lose shows the
             skirmish score screen. Checks: the time limit ends the run; at least 6,000 frames (the count stops at the score screen, whose time varies: 12,339 to 16,918 seen);
             the score screen (its 50-control dialog) shown. Lane P4: a band selection of the player's units
@@ -115,6 +116,17 @@ s1+1000 click 834 304
 s2+1000 click 834 388
 s3+1500 click 834 346
 """
+# Single Player, Skirmish, Choose Map, Create Random Map, Preview, OK and Start Game.
+# Use the control IDs so the route also works with a different resolution in RA2.INI.
+RANDMAP = """\
+s1+1000 click @ctl=1667
+s2+1000 click @ctl=1401
+s3+1500 click @ctl=1450
+s4+1500 click @ctl=1411
+s5+1500 click @ctl=1568
+s5+8000 click @ctl=1733
+s6+2500 click @ctl=1559
+"""
 # In the game (frame 600) Escape opens the options; Abort Mission (877,327 125x25); the question's
 # Quit (877,227); then the bottom slot (756,619 156x42) is the setup's Back, Single Player's Back and
 # the main menu's Exit Game; the box's OK (597,472 126x26). The fallback quit fires if the route stalls.
@@ -185,6 +197,7 @@ ALLIED1_ESCAPE = ['Dreadnought Retreat', 'Enable Failure 3', 'Enable Failure 3b'
 ROUTES = {
     # route: (script, seconds, run-to, game args)
     'skirmish': (START, 75, 'never', '-noaudio -CD.'),
+    'randmap': (RANDMAP, 60, 'never', '-noaudio -CD.'),
     'tankdamage': (START, 75, 'never', '-noaudio -CD.'),
     'soak': (START + SELECT + SCORE_CONTINUE, 420, 'never', '-noaudio -CD.'),
     'exit': (START + EXIT, 120, 'never', '-noaudio -CD.'),
@@ -501,7 +514,12 @@ def main():
             seen = [int(x) for x in re.findall(r'^harness-watch s(\d+)', out, re.M)]
             if not seen or min(seen) >= int(m.group(1)):
                 bad.append('the missile\'s target was not damaged (strengths %s)' % seen[:6])
-    if a.route in ('skirmish', 'soak', 'audio', 'save', 'resave', 'combatsave', 'reload', 'original', 'combat', 'campaign', 'production',
+    if a.route == 'randmap':
+        files = {f.lower(): os.path.join(write, f) for f in os.listdir(write)}
+        for name in ('randmap.sed', 'randmap.img'):
+            if name not in files or not os.path.getsize(files[name]):
+                bad.append('missing or empty random map file: ' + name)
+    if a.route in ('skirmish', 'randmap', 'soak', 'audio', 'save', 'resave', 'combatsave', 'reload', 'original', 'combat', 'campaign', 'production',
                    'allied1', 'allied1idle', 'forcewin', 'forcelose', 'tankdamage'):
         if 'time limit' not in stop:
             bad.append('the run stopped early: %s' % (stop or 'no stop line'))
@@ -509,7 +527,7 @@ def main():
             bad.append('the game loop was not reached')
         # A loaded game runs at its save's game speed (Sync_Delay waits; about 20 frames a second seen),
         # not the skirmish slider's default 0 the frame floor paces at 62.
-        floor = {'forcewin': 300, 'forcelose': 300, 'soak': 6000, 'save': 900, 'resave': 900, 'combatsave': 900, 'reload': 900, 'original': 900, 'campaign': 2400, 'allied1': 3000, 'allied1idle': 3000}.get(a.route, int(3000 * seconds / 75))
+        floor = {'randmap': 300, 'forcewin': 300, 'forcelose': 300, 'soak': 6000, 'save': 900, 'resave': 900, 'combatsave': 900, 'reload': 900, 'original': 900, 'campaign': 2400, 'allied1': 3000, 'allied1idle': 3000}.get(a.route, int(3000 * seconds / 75))
         if frames < floor:
             bad.append('%d frames run (at least %d expected)' % (frames, floor))
     if a.route in ('forcewin', 'forcelose'):

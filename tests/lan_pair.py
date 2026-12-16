@@ -44,8 +44,32 @@ import wine as winehost
 
 # The pair's own network (RA2_NATIVE_IPX_PORT, port/src/wsock32.cpp): a first UDP port of
 # its own, so games other lanes' pairs host on this machine (on 26300 or their own ports) are
-# neither seen nor joined.
-IPX_PORT = str(random.SystemRandom().randrange(27000, 60000, 8))
+# neither seen nor joined. RA2_LAN_PAIR_PORT names a fixed one instead: a range a host firewall
+# lets through (see local_broadcast_arrives).
+IPX_PORT = os.environ.get('RA2_LAN_PAIR_PORT') or str(random.SystemRandom().randrange(27000, 60000, 8))
+
+
+def local_broadcast_arrives(port):
+    """whether a UDP broadcast sent on this machine reaches a socket on this machine at port, as
+    the pair's lobby broadcasts must (the port's IPX over UDP, port/src/wsock32.cpp: both sockets
+    on INADDR_ANY with SO_BROADCAST). A host firewall that drops incoming UDP by default (ufw's
+    DROP input policy, on by default on CachyOS) drops the looped-back broadcast, which arrives on the
+    LAN interface rather than lo, while unicasts between the two games still pass: neither game
+    then lists the other's, and the pair stalls in the lobby for its whole timeout."""
+    import socket
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        rx.bind(('0.0.0.0', port))
+        rx.settimeout(1.0)
+        tx.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        tx.sendto(b'lan-pair probe', ('255.255.255.255', port))
+        return rx.recvfrom(64)[0] == b'lan-pair probe'
+    except OSError:
+        return False
+    finally:
+        rx.close()
+        tx.close()
 
 SKIP = 77
 BAD = re.compile(r'unrecovered|\btrap\b|signal \d+|SIG(SEGV|BUS|ILL|ABRT|FPE)|crash:|\babort\b', re.I)
@@ -178,10 +202,20 @@ class Instance:
         self.name, self.prefix = name, prefix
         folder = os.path.join(work, name)
         shutil.rmtree(folder, ignore_errors=True)
-        game = os.path.join(folder, 'home', 'Library', 'Application Support', 'RA2Native', 'Game')
+        # Where the host keeps the game's own files for this HOME: the Mac's Application Support folder, or
+        # the XDG data directory a Linux launch uses (platform/linux/host_linux.cpp: settings_dir()/Game),
+        # where the INI is lower case. The Mac path was hardcoded, so on Linux neither instance's [MultiPlayer]
+        # Handle was ever read: both games came up with the same default nickname and the lobby refused the
+        # second one with "name must be unique", which is what stalled this check.
+        if sys.platform.startswith('linux'):
+            game = os.path.join(folder, 'home', '.local', 'share', 'RA2Native', 'Game')
+            ini_name = 'ra2.ini'
+        else:
+            game = os.path.join(folder, 'home', 'Library', 'Application Support', 'RA2Native', 'Game')
+            ini_name = 'RA2.INI'
         os.makedirs(game)
         ini = '[MultiPlayer]\nHandle=%s\n\n[Video]\nScreenWidth=1024\nScreenHeight=768\n' % handle(name)
-        with open(os.path.join(game, 'RA2.INI'), 'w') as f:
+        with open(os.path.join(game, ini_name), 'w') as f:
             f.write(ini)
         if prefix:      # a Windows build's settings folder: the prefix's AppData\Local\RA2Native
             import glob
@@ -213,6 +247,13 @@ class Instance:
         if skirmish:
             write = os.path.join(folder, 'write')
             os.makedirs(write)
+            # The skirmish runs with --write-dir, so the INI above (written where the *app* keeps it)
+            # is not the one it reads: the game falls back to the installation's RA2.INI, and a player's
+            # own 1920x1080 there makes the skirmish run at 1920x1080 while this script's clicks are
+            # 1024x768 pixels -- it then sits on the menu and the edge-scroll baseline never runs.
+            # Write the same INI where this instance reads it.
+            with open(os.path.join(write, ini_name), 'w') as f:
+                f.write(ini)
             cmd = [binary, '--data-dir', data_dir, '--run-to=frames', '--run-seconds=240', '--write-dir=' + write,
                    '--game-args=-noaudio -CD.', '--skirmish=#5', '--skirmish-frames=700', '--input-script=' + path]
         else:
@@ -418,6 +459,11 @@ def main():
     # One LAN pair on this machine at a time (C16): two pairs from two worktrees see each other's
     # games in the lobby (Bravo joins the first game listed) and neither starts.
     lock = pair_lock()
+    if not local_broadcast_arrives(int(IPX_PORT)):
+        # Not the game's fault, and nothing a test can change: say so instead of a 500 s lobby stall.
+        print('lan-pair: a UDP broadcast to port %s did not reach this machine (a firewall dropping incoming '
+              'UDP? ufw: allow that range, %s:%d/udp, and set RA2_LAN_PAIR_PORT to its first port); skipped' % (IPX_PORT, IPX_PORT, int(IPX_PORT) + 7))
+        return SKIP
 
     # The one-player reference: the same edge holds in a skirmish.
     solo = Instance('Solo', a.binary, work, a.data_dir, a.game_exe, skirmish_script(), skirmish=True, hd=a.hd)

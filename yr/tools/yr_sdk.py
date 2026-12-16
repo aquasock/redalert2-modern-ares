@@ -31,12 +31,18 @@ TOKENS = [(re.compile(r'\bu_long\b'), 'ra2ws_u_long'), (re.compile(r'\bfd_set\b'
           (re.compile(r'\btimeval\b'), 'ra2ws_timeval')]
 # The host's <arpa/inet.h> defines the byte-order functions as macros; Winsock declares them.
 PREPEND = {name: '#undef htonl\n#undef htons\n#undef ntohl\n#undef ntohs\n' for name in ('winsock.h', 'winsock2.h')}
+# (The x86_64 Linux build's 64-bit MS intrinsics, lane L2, are marked defined by its forced include instead,
+# platform/linux/dialect_linux.hpp, lane L10: a macro reaches them, so the generated intrin-impl.h is the Mac's.)
 
 
 # After the rewrites, per header:
-# - corecrt.h: mbstate_t is the host's (its <wchar.h> declares it first).
+# - corecrt.h: mbstate_t is the host's (its <wchar.h> declares it first: the macOS SDK's, glibc's on Linux).
 # - comip.h: a smart pointer compared with NULL (the host's __null, a long on LP64) has int and
 #   long long overloads to choose from; VC6 had int. A long overload decides it as int would.
+# - winnt.h (the x86_64 Linux build, lane L2): _rotl64 and _rotr64 are clang's builtins there, on unsigned long
+#   (int64_t on LP64 Linux; the header's unsigned __int64 is a long long), so the header's declarations step aside.
+# - winsock.h, winsock2.h (lane L2): glibc's <sys/types.h> declares select (through <sys/select.h>, as the macOS SDK's
+#   does not), extern "C" with its own fd_set, so Winsock's is not declared there. No unit calls Winsock's select.
 # - winuser.h: DLGPROC returns BOOL as the YR tree's dialog procedures do (the Win64 header has
 #   INT_PTR; an int return zero-extends into the register on arm64, so the port reads it whole).
 # - _mingw.h, rpcndr.h, winnt.h: COM interfaces carry their IIDs as __declspec(uuid) and
@@ -99,12 +105,18 @@ STREAM_DECL_TYPED = """        const void *pv,
 }
 #ifdef __CRT_UUID_DECL
 __CRT_UUID_DECL(ISequentialStream,"""
+ROT64 = ('    __MINGW_EXTENSION unsigned __int64 __cdecl _rotl64(unsigned __int64 Value,int Shift);\n'
+         '    __MINGW_EXTENSION unsigned __int64 __cdecl _rotr64(unsigned __int64 Value,int Shift);\n')
+SELECT = ('  WINSOCK_API_LINKAGE int WSAAPI select(int nfds,ra2ws_fd_set *readfds,ra2ws_fd_set *writefds,'
+          'ra2ws_fd_set *exceptfds,const TIMEVAL *timeout);\n')
+SELECT_LINUX = '#if !defined(__linux__)\n' + SELECT + '#endif\n'
 POST = {
     '_mingw.h': [('#ifdef _MSC_VER\n#define USE___UUIDOF\t1', '#if defined(_MSC_VER) || defined(__clang__)\n#define USE___UUIDOF\t1')],
     'rpcndr.h': [('#define MIDL_INTERFACE(x) struct\n', '#define MIDL_INTERFACE(x) struct __declspec(uuid(x)) __declspec(novtable)\n')],
-    'winnt.h': [('#ifndef DECLSPEC_UUID\n#define DECLSPEC_UUID(x)\n', '#ifndef DECLSPEC_UUID\n#define DECLSPEC_UUID(x) __declspec(uuid(x))\n')],
+    'winnt.h': [('#ifndef DECLSPEC_UUID\n#define DECLSPEC_UUID(x)\n', '#ifndef DECLSPEC_UUID\n#define DECLSPEC_UUID(x) __declspec(uuid(x))\n'),
+                (ROT64, '#if !defined(__linux__)\n' + ROT64 + '#endif\n')],
     'corecrt.h': [('#ifndef __CYGWIN__ /* Cygwin defines mbstate_t themselves */',
-                   '#if !defined(__CYGWIN__) && !defined(__APPLE__) /* the host defines mbstate_t */')],
+                   '#if !defined(__CYGWIN__) && !defined(__APPLE__) && !defined(__linux__) /* the host defines mbstate_t */')],
     'comip.h': [('bool operator!=(int null) { return !(operator==(null)); }',
                  'bool operator!=(int null) { return !(operator==(null)); }\n'
                  '  bool operator==(__typeof__(0L) null) { return operator==((int)null); }\n'
@@ -114,6 +126,8 @@ POST = {
                  '  _com_ptr_t(int null) : m_pInterface(NULL) {')],
     'objidlbase.h': [(STREAM_HEAD, STREAM_HEAD_CXX), (STREAM_DECL, STREAM_DECL_TYPED)],
     'objidl.h': [(STREAM_HEAD, STREAM_HEAD_CXX), (STREAM_DECL, STREAM_DECL_TYPED)],
+    'winsock.h': [(SELECT, SELECT_LINUX)],
+    'winsock2.h': [(SELECT, SELECT_LINUX)],
     'winuser.h': [('typedef INT_PTR (CALLBACK *DLGPROC) (HWND, UINT, WPARAM, LPARAM);',
                    'typedef BOOL (CALLBACK *DLGPROC) (HWND, UINT, WPARAM, LPARAM);')],
 }

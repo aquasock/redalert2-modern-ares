@@ -44,12 +44,35 @@ elseif(WIN32)
     set(rb_probe_target --target windows --host-headers "${RB_ROOT}/yr/data/host_c_headers.txt")
   endif()
   set(rb_layouts_target --target windows "--cxx=${CMAKE_CXX_COMPILER}")
+elseif(RA2_LINUX)
+  # The x86_64 Linux build (lane L1; cmake/linux.cmake): ELF objects, named as COFF's (no leading underscore) and read
+  # in the Mach-O spelling by the link tools as on Windows (RB_TARGET=linux for the rebuild's own); the units with the
+  # Mac's LP64 flags; the libraries the compiler's driver links, zlib and SDL3 as system exports (link_closure.py).
+  set(RB_IOS OFF)
+  set(RB_SDL3 SDL3::SDL3)
+  set(rb_closure_sys --target linux "--nm=${CMAKE_NM}" "--cxx=${CMAKE_CXX_COMPILER}" --system-libs ${RA2_LINUX_SYSTEM_LIBS})
+  set(rb_probe_target --target linux)
+  set(rb_layouts_target --target linux "--cxx=${CMAKE_CXX_COMPILER}")
 else()
   set(RB_IOS OFF)
   set(RB_SDL3 SDL3::SDL3)
-  set(rb_closure_sys --sdk= --frameworks Foundation AppKit --system-libs)
+  if(TARGET SDL3-shared)
+    # SDL built from RA2_SDL_SOURCE (build.sh mac / mac-one, lane P98): the closure takes SDL's exports from that dylib,
+    # the one the app links and bundles, not from Homebrew's (issue #12: without Homebrew's sdl3 every SDL call was a trap).
+    set(rb_closure_sys --sdk= --frameworks Foundation AppKit --system-libs "$<TARGET_FILE:SDL3-shared>")
+    set(rb_closure_deps SDL3-shared)
+  else()
+    set(rb_closure_sys --sdk= --frameworks Foundation AppKit --system-libs)
+  endif()
 endif()
-set(rb_env "${CMAKE_COMMAND}" -E env "RB_TARGET=$<IF:$<BOOL:${WIN32}>,windows,apple>")
+if(WIN32)
+  set(rb_tool_target windows)
+elseif(RA2_LINUX)
+  set(rb_tool_target linux)
+else()
+  set(rb_tool_target apple)
+endif()
+set(rb_env "${CMAKE_COMMAND}" -E env "RB_TARGET=${rb_tool_target}")
 
 # The generated tree (at configure time; re-run when the pin, the fixups or a glue append change).
 set(RB_GEN "${CMAKE_CURRENT_BINARY_DIR}/gen")
@@ -81,8 +104,9 @@ file(GLOB rb_appends "${RB_DIR}/glue/*.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rb_appends} "${RB_DIR}/PIN" "${RB_DIR}/fixups.json"
   "${RB_DIR}/tools/ra2_units.py" "${RB_DIR}/tools/ra2_probe.py")
 include("${RB_GEN}/units.cmake")
-if(WIN32)
-  # COFF spellings of the units' assembler labels (yr/tools/yr_coff.py): RB_NATIVE_UNITS names the copies.
+if(WIN32 OR RA2_LINUX)
+  # COFF spellings of the units' assembler labels (yr/tools/yr_coff.py): RB_NATIVE_UNITS names the copies. ELF's
+  # spelling is the same (lane L1).
   execute_process(COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/yr/tools/yr_coff.py" --gen "${RB_GEN}" --out "${RB_GEN}/coff_units.cmake"
                   --var RB_NATIVE_UNITS RESULT_VARIABLE rb_rc)
   if(rb_rc)
@@ -97,6 +121,8 @@ endif()
 file(GLOB rb_unit_glue CONFIGURE_DEPENDS "${RB_DIR}/glue/unit/*.cpp")
 if(WIN32)
   ra2_windows_coff_sources(rb_unit_glue ${rb_unit_glue})
+elseif(RA2_LINUX)
+  ra2_linux_elf_sources(rb_unit_glue ${rb_unit_glue})
 endif()
 add_library(rb_units_objs OBJECT ${RB_NATIVE_UNITS} ${rb_unit_glue})
 set_target_properties(rb_units_objs PROPERTIES CXX_STANDARD 17)
@@ -110,6 +136,8 @@ file(GLOB rb_glue_sources CONFIGURE_DEPENDS "${RB_DIR}/glue/*.cpp")
 list(APPEND rb_glue_sources "${RB_ROOT}/yr/glue/yr_crt.cpp")
 if(WIN32)
   ra2_windows_coff_sources(rb_glue_sources ${rb_glue_sources})
+elseif(RA2_LINUX)
+  ra2_linux_elf_sources(rb_glue_sources ${rb_glue_sources})
 endif()
 add_library(rb_glue_objs OBJECT ${rb_glue_sources})
 set_target_properties(rb_glue_objs PROPERTIES CXX_STANDARD 17)
@@ -124,7 +152,7 @@ add_custom_command(
           --host ${rb_host_objs} --out "${RB_GEN}/link_closure0.c" ${rb_closure_sys} --list-undefined "${RB_GEN}/undefined.txt"
   COMMAND ${rb_env} "${RB_PYTHON}" -B "${RB_DIR}/tools/ra2_data.py" --gen "${RB_GEN}" --undefined "${RB_GEN}/undefined.txt"
   COMMAND "${RB_PYTHON}" -B "${RB_DIR}/tools/ra2_original_data.py" --gen "${RB_GEN}"
-  DEPENDS rb_units_objs ra2_port ra2_host_objs $<TARGET_OBJECTS:rb_units_objs> "${rb_port_archive}" "${RB_DIR}/tools/ra2_data.py"
+  DEPENDS rb_units_objs ra2_port ra2_host_objs ${rb_closure_deps} $<TARGET_OBJECTS:rb_units_objs> "${rb_port_archive}" "${RB_DIR}/tools/ra2_data.py"
           "${RB_DIR}/tools/ra2_original_data.py" "${RB_ROOT}/tools/link_closure.py"
   WORKING_DIRECTORY "${RB_GEN}" COMMAND_EXPAND_LISTS VERBATIM)
 # The original's save format (lane P4): field maps from the units' i686 and arm64 record layouts.
@@ -138,6 +166,8 @@ add_custom_command(
 set(rb_data_sources "${RB_GEN}/rb_bss_globals.cpp" "${RB_GEN}/rb_original_data.cpp" "${RB_GEN}/rb_original_layouts.cpp")
 if(WIN32)
   ra2_windows_coff_sources(rb_data_sources ${rb_data_sources})   # their __asm__ names in the COFF spelling
+elseif(RA2_LINUX)
+  ra2_linux_elf_sources(rb_data_sources ${rb_data_sources})      # ELF's is the same
 endif()
 add_library(rb_data_objs OBJECT ${rb_data_sources})
 set_target_properties(rb_data_objs PROPERTIES CXX_STANDARD 17)
@@ -156,7 +186,7 @@ add_custom_command(
   COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/tools/link_closure.py" --inputs "${RB_GEN}/link_inputs.txt"
           --host ${rb_host_objs} --out "${RB_GEN}/link_closure.c" ${rb_closure_sys}
           --aliases "${RB_GEN}/rb_aliases.tsv" --alias-list "${RB_GEN}/alias_list.txt"
-  DEPENDS rb_units_objs rb_data_objs rb_glue_objs ra2_port ra2_host_objs $<TARGET_OBJECTS:rb_units_objs> $<TARGET_OBJECTS:rb_data_objs>
+  DEPENDS rb_units_objs rb_data_objs rb_glue_objs ra2_port ra2_host_objs ${rb_closure_deps} $<TARGET_OBJECTS:rb_units_objs> $<TARGET_OBJECTS:rb_data_objs>
           $<TARGET_OBJECTS:rb_glue_objs> "${rb_port_archive}" "${RB_GEN}/rb_bss_aliases.tsv"
           "${RB_DIR}/tools/ra2_aliases.py" "${RB_DIR}/data/aliases.tsv" "${RB_ROOT}/tools/link_closure.py"
   WORKING_DIRECTORY "${RB_GEN}" COMMAND_EXPAND_LISTS VERBATIM)
@@ -260,14 +290,25 @@ elseif(RB_IOS)
   add_dependencies(ra2-native ra2-ios-icons)
   add_custom_command(TARGET ra2-native POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy ${rb_icon_files} "$<TARGET_BUNDLE_DIR:ra2-native>" VERBATIM)
+elseif(RA2_LINUX)
+  # Lane L1: lld with the address aliases as --defsym lines (alias_list.txt) and repeated definitions kept first in link
+  # order, as on Windows (cmake/linux.cmake), so no weaken_duplicates.py; defer_initializers.py moves the units'
+  # initialisers out of .init_array into rb_init_func (its ELF name for __rb_init_func), run by glue/rb_host_glue.cpp
+  # after the game.exe load.
+  target_link_libraries(ra2-native PRIVATE SDL3::SDL3 ra2_port)
+  ra2_linux_game_link(ra2-native "${RB_GEN}/alias_list.txt")
 else()
   target_link_libraries(ra2-native PRIVATE SDL3::SDL3 ra2_port z "-framework Foundation" "-framework AppKit")
   target_link_options(ra2-native PRIVATE "LINKER:-alias_list,${RB_GEN}/alias_list.txt" "LINKER:-rpath,/opt/homebrew/lib")
 endif()
 set_property(TARGET ra2-native APPEND PROPERTY LINK_DEPENDS "${RB_GEN}/alias_list.txt")
+if(NOT RA2_LINUX)   # Linux: lld --allow-multiple-definition instead (lane L1)
+  add_custom_command(TARGET ra2-native PRE_LINK
+    COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/tools/weaken_duplicates.py" --inputs "${RB_GEN}/link_order.txt"
+            --report "${RB_GEN}/duplicates.json"
+    VERBATIM)
+endif()
 add_custom_command(TARGET ra2-native PRE_LINK
-  COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/tools/weaken_duplicates.py" --inputs "${RB_GEN}/link_order.txt"
-          --report "${RB_GEN}/duplicates.json"
   COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/yr/tools/defer_initializers.py" --inputs "${RB_GEN}/link_order.txt"
           --section __rb_init_func --only /rb_units_objs.dir/
   VERBATIM)
@@ -280,13 +321,31 @@ set(RB_GAME_EXE "" CACHE FILEPATH "The game.exe whose stored data the game loads
 if(NOT RB_GAME_EXE AND RB_DATA_DIR)
   set(RB_GAME_EXE "${RB_DATA_DIR}/game.exe")
 endif()
+if(RA2_LINUX AND RB_DATA_DIR)
+  # Lane L9: the played checks' clicks are game pixels at 1024x768, the resolution in the RA2.INI of the install they
+  # were written against; the Steam copy's says 640x480, and on it every route stopped at the main menu (its first click
+  # off the screen). The checks read a folder beside the build instead (ra2/tools/ra2_test_data.py: links to the install,
+  # RA2.INI and RA2MD.INI at RB_TEST_SCREEN); a normal variable over the cache entry, so every check below takes it and
+  # RB_GAME_EXE stays the install's. The install itself is never written.
+  set(RB_TEST_SCREEN "1024x768" CACHE STRING "Linux: the [Video] resolution of the played checks' RA2.INI (their clicks assume 1024x768)")
+  execute_process(COMMAND "${RB_PYTHON3}" -B "${RB_DIR}/tools/ra2_test_data.py" --data-dir "${RB_DATA_DIR}"
+                          --out "${CMAKE_BINARY_DIR}/test-data" --screen "${RB_TEST_SCREEN}" RESULT_VARIABLE rb_test_data_result)
+  if(NOT rb_test_data_result EQUAL 0)
+    message(FATAL_ERROR "ra2_test_data.py could not make ${CMAKE_BINARY_DIR}/test-data from ${RB_DATA_DIR}")
+  endif()
+  set(RB_DATA_DIR "${CMAKE_BINARY_DIR}/test-data")
+endif()
 enable_testing()
 # Lane P4: every type in data/original_save_types.txt has an i686 and an arm64 layout in the rebuild units
 # and their members pair completely (main's native-original-layouts over the rebuild).
+# The dump must use the same target and compiler as the build's own layout pass (${rb_layouts_target}):
+# without it the tool falls back to its arm64 defaults, clang refuses -arch for ELF, and every one of
+# the save-format types comes back "no record layout" on x86_64. Empty on the Mac, whose defaults are
+# the Mac's.
 add_test(NAME ra2-native-original-layouts COMMAND "${RB_PYTHON3}" -B "${RB_DIR}/tools/ra2_original_layouts.py" --gen "${RB_GEN}"
-         --out "${CMAKE_CURRENT_BINARY_DIR}/rb_original_layouts_check.cpp" --check)
+         --out "${CMAKE_CURRENT_BINARY_DIR}/rb_original_layouts_check.cpp" --check ${rb_layouts_target})
 set_tests_properties(ra2-native-original-layouts PROPERTIES LABELS ra2-quick TIMEOUT 600)
-foreach(rb_route skirmish soak exit audio save resave reload original combat combatsave production tankdamage)
+foreach(rb_route skirmish randmap soak exit audio save resave reload original combat combatsave production tankdamage)
   set(rb_test ra2-native-${rb_route})
   if(rb_route STREQUAL "exit")
     set(rb_test ra2-native-exit-route)

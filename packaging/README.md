@@ -42,8 +42,12 @@ menu) is `make_app.sh --one-game <build>/ra2yr-native`, from a build configured 
    folder has any other build, it says so (with the reason, e.g. "different data
    in .data") and lets you pick a supported `game.exe` from somewhere else (for
    example a backup); otherwise the game cannot start.
-4. The game starts at its main menu. Your choice is remembered; to choose
-   again, delete `~/Library/Application Support/RA2Native/settings`.
+4. The game starts at its main menu. Your choice is remembered. The combined
+   app (RA2YR.app, shipped as RA2.app) opens with a launcher first (lane P106:
+   Red Alert 2 or Yuri's Revenge, Change Folder..., "Start directly next time");
+   choose another folder there (docs/PLAYING.md section 3). RA2.app of
+   `build.sh mac` (Red Alert 2 alone) has no launcher: to choose again, delete
+   `~/Library/Application Support/RA2Native/settings`.
 
 While playing:
 

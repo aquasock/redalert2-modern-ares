@@ -213,7 +213,8 @@ def run(a, name, script_lines, seconds, extra_env):
     child = dict(RA2_NATIVE_IMPORT=a.data_dir, RA2_NATIVE_LOG_STDERR='1', RA2_NATIVE_NO_CRASH_DIALOG='1',
                  RA2_NATIVE_NO_RELAUNCH='1', RA2_NATIVE_MOVIE_SKIP='1', RA2_NATIVE_DIALOG_LOG='1', RA2_NATIVE_MSG_LOG='0',
                  RA2_NATIVE_WINDOW_DUMP=os.path.join(work, 'shots', 'win'), RA2_NATIVE_WINDOW_DUMP_MS='5000',
-                 RA2_NATIVE_INPUT_SCRIPT=script, RA2_NATIVE_IGNORE_FOCUS='1', **extra_env)
+                 RA2_NATIVE_INPUT_SCRIPT=script, RA2_NATIVE_IGNORE_FOCUS='1',
+                 RA2_NATIVE_LAUNCHER='0', **extra_env)   # (no launcher, lane P106)
     for k, v in child.items():
         env['SIMCTL_CHILD_' + k] = v
     # The app as a player starts it (app mode: the import, the screen's resolution, the touch
