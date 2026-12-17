@@ -14,7 +14,8 @@
 #include <stdlib.h>
 
 extern "C" bool ra2port_game_modes_active(void);
-extern "C" const char *ra2port_scenario_overlay(const char *name, const char *data, int size, int skirmish);
+extern "C" const char *ra2port_scenario_overlay(const char *name, const char *data, int size, int skirmish,
+                                                 int sw_allowed);
 
 char const *Yr_Mod_Scenario(char const *fname)
 {
@@ -27,7 +28,8 @@ char const *Yr_Mod_Scenario(char const *fname)
     if (data == NULL) return fname;
     int got = file.Read(data, size);
     file.Close();
-    char const *merged = got > 0 ? ra2port_scenario_overlay(fname, data, got, Session.Type == GAME_SKIRMISH) : NULL;
+    char const *merged = got > 0 ? ra2port_scenario_overlay(fname, data, got, Session.Type == GAME_SKIRMISH,
+                                                              Session.Options.SWAllowed) : NULL;
     free(data);
     return merged ? merged : fname;
 }

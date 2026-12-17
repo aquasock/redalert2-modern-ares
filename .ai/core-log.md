@@ -89,3 +89,34 @@ None.
 - User Test: PASS
 
 ---
+
+## 4 COMMIT Unreleased 2026-12-16T19:25:41-07:00
+
+#### Coming From:
+
+Unreleased 01cf256
+
+#### Purpose:
+
+Record the Skirmish setup Superweapons checkbox fix and the crash of a second skirmish in one run, both found by the owner while testing Mental Omega.
+
+#### Outcome:
+
+Two defects fixed. (1) Superweapons checkbox: Mental Omega 3.3.6 sets `DisableableFromShell=no` on all 109 of its superweapon types (RULESMO.INI extracted from `expandmo99.mix`), so the game's Skirmish setup Superweapons checkbox (Session.Options.SWAllowed, which only gates types with `DisableableFromShell=yes`) disabled nothing and every player had superweapons. `port/src/mod_game_mode.cpp` now takes the checkbox as `sw_allowed` in `ra2port_scenario_overlay` and, when it is off, sets the mod's own Superweapons drop-down (Mental Omega's `cmbSuperweapons`: All, Minor, None) to its None item before merging, so `INI\Game Options\SWNone.ini` is merged as choosing None in the mod's client does; `yr/glue/yr_game_mode.cpp` passes `Session.Options.SWAllowed`. Verified by scripted skirmishes: box off merged SWNone.ini, `cmbSuperweapons=2`, `spawnmap.ini` TechLevel=11 on GACSPH/GAWEAT/NAIRON, `harness-canbuild GAWEAT 0`, `GACSPH 0`; box on merged SWAll.ini, `cmbSuperweapons=0`, `canbuild GAWEAT 1`, `GACSPH -1`. (2) Second skirmish crash: SIGSEGV in `BuildingTypeClass::Width` from `HouseClass::AI_Build_Defense` via `HouseClass::Where_To_Place_Building` (owner session `20261216-180611.log`, exit 139, two `scenario: starting` lines). Cause: `ra2yr-ares` `src/ares_sideui.cpp` caches each side's `AI.BaseDefenses` list as BuildingTypeClass pointers (`defenses_made`) and only reset it on a save load (`ares_load.cpp after_load`), while every map start runs `RulesClass::Initialize` and deletes and recreates all BuildingTypeClass objects. Fixed in ra2yr-ares commit c774af0: `ares::rules_reset()` in `src/ares_load.cpp` (sideui_reset, countryui_reset, rui_country_reset), declared in `src/ares_hooks.h`, called from a `src/rules.cpp` row at the top of `RulesClass::Initialize` in `fixups.json`. Verified by A/B scripted runs (RA2MO.INI `ShortGame=no`: Collision Course 200 s, Escape -> Abort -> Start Game, 200 s): the old build copy (/tmp/oldbuild) crashed at 335 s, about 2 minutes into the second game; the rebuilt build ran both games to the 440 s limit with no fault. The owner played the rebuilt build and passed both (2026-12-16). The core-syntax audit was performed: `.ai/core.md` is unchanged (no diff), entry 4 carries the six canonical sections in order and ends with `---`, the log holds 4 entries against the 100-entry limit, `.ai/core-reference.md` gained GAME-018 and GAME-019 with routing rows and fast-lookup lines, and Files Modified lists no `.ai/` path.
+
+#### Next Steps:
+
+No work is pending on the Skirmish setup checkbox or the second-skirmish crash; the owner continues testing Mental Omega, the campaign mission crash in `EPEACE.MAP` (saved log `/tmp/mo-crash-172652.log`, exit 139 during loading) and the `TOOL-015` `refinery_use_storage` harness cell flake are still open, and the Superweapons change and the `platform/sdl/main.cpp` compile fix remain unoffered upstream.
+
+#### Files Modified:
+
+- port/src/mod_game_mode.cpp
+- yr/glue/yr_game_mode.cpp
+
+#### Status:
+
+- Build: PASS
+- Deployment: PASS
+- User Test: PASS
+
+---

@@ -14,7 +14,8 @@
 //      order) whose CustomIniPath= is set and that is checked (unchecked with Reversed=yes): its Checked= default,
 //      over it the game mode's ForcedOptions= section, then the map's (the maps list's [<map>] ForcedOptions=);
 //   4. each drop-down (DropDowns=, in order) with DataWriteMode=MapCode: its Items= entry at the chosen index
-//      (DefaultIndex=, forced the same way).
+//      (DefaultIndex=, forced the same way); the game's Skirmish setup "Superweapons" checkbox off forces a
+//      Superweapons drop-down to its None item.
 // A merged INI's [GameModeIncludes] <mode>=<file> merges INI/Map Code/<file> after it; its [ReplaceMap<Objects>]
 // (Aircraft, Infantry, Units, Structures, Terrain) <type>=<new type> changes the map's objects of that type before the
 // merge, and an empty new type removes them. [MultiplayerDialogSettings] is moved first. Comments (from ';') are
@@ -387,7 +388,7 @@ extern "C" bool ra2port_game_modes_active(void)
 // The map name (as the game opens it) and its text, data/size, merged with the mod's game mode: the game path of
 // the merged scenario (spawnmap.ini in the write folder, as the client names it), or NULL to read the map as it is.
 // skirmish: a skirmish (else a multiplayer game: MultiplayerGlobalCode.ini, the lobby's [MultiplayerGameLobby]).
-extern "C" const char *ra2port_scenario_overlay(const char *name, const char *data, int size, int skirmish)
+extern "C" const char *ra2port_scenario_overlay(const char *name, const char *data, int size, int skirmish, int sw_allowed)
 {
     if (!name || !data || size <= 0 || !ra2port::mod_dir()) return nullptr;
     if (!strcasecmp(base_of(map_key(name)).c_str(), "spawnmap")) return nullptr;   // already merged
@@ -460,6 +461,30 @@ extern "C" const char *ra2port_scenario_overlay(const char *name, const char *da
         if (const char *o = getenv("RA2_NATIVE_GAME_OPTIONS")) take_choices(o, states);
         take_forced(maps, maps.get(mode, "ForcedOptions"), states);
         if (!map_section.empty()) take_forced(maps, maps.get(map_section, "ForcedOptions"), states);
+        // The game's own Skirmish setup "Superweapons" checkbox (Session.Options.SWAllowed): a mod made for Ares
+        // sets DisableableFromShell=no on its superweapon types, so that checkbox disables nothing there; the mod's
+        // client has its own Superweapons drop-down instead (Mental Omega's cmbSuperweapons: All, Minor, None).
+        // Unchecked maps to that drop-down's None choice, as choosing None in the client does.
+        if (!sw_allowed) {
+            for (const std::string &d : drops) {
+                if (lower(options.get(d, "DataWriteMode")) != "mapcode") continue;
+                std::string lbl = "lbl" + (d.size() > 3 ? d.substr(3) : d);
+                std::string label = trim(options.get(lbl, "Text", options.get(d, "OptionName", d)));
+                if (strcasecmp(label.c_str(), "superweapons")) continue;
+                std::vector<std::string> items = split(options.get(d, "Items"), ',');
+                std::vector<std::string> labels = split(options.get(d, "ItemLabels"), ',');
+                int none = -1;
+                for (size_t i = 0; i < items.size() && none < 0; ++i) {
+                    std::string l = lower(i < labels.size() ? trim(labels[i]) : items[i]);
+                    size_t slash = l.find_last_of("\\/");
+                    if (slash != std::string::npos && i >= labels.size()) l = l.substr(slash + 1);
+                    if (l == "none" || l == "off" || l == "disabled" || l.find("none") != std::string::npos) none = (int)i;
+                }
+                if (none < 0 && !items.empty()) none = (int)items.size() - 1;
+                if (none >= 0) states[lower(d)] = std::to_string(none);
+                break;
+            }
+        }
         for (const std::string &b : boxes) {
             std::string path = options.get(b, "CustomIniPath");
             if (path.empty()) continue;
